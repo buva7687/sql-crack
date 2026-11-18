@@ -8,7 +8,7 @@ import {
 import { regexFallbackParse } from './parser/dialects/fallback';
 import { annotateDatabricksNodes, collectDatabricksAnnotations, normalizeDatabricksIdentifiers, restoreDatabricksAst, rewriteDatabricksSyntax } from './parser/dialects/databricks';
 import { getParserGrammar } from '../shared/dialect';
-import { prepareSqlAst } from './parser/astUtils';
+import { astifySql, prepareSqlAst } from './parser/astUtils';
 import {
     collapseSnowflakePaths,
     hasOracleHints,
@@ -968,7 +968,7 @@ function tryParsePostgresWindowCompatibilityAstFallback(
     }
 
     try {
-        const ast = parser.astify(compatibilityRewrite.sql, { database: 'PostgreSQL' });
+        const ast = astifySql(parser, compatibilityRewrite.sql, 'PostgreSQL');
         restorePostgresCompatibilityWindowFunctionNames(ast, compatibilityRewrite.rewrites);
         pushHintOnce(context, {
             type: 'info',
@@ -1017,7 +1017,7 @@ function tryParseDialectProxyAstFallback(parser: Parser, sql: string, dialect: S
     }
 
     try {
-        return parser.astify(sql, { database: proxyDialect });
+        return astifySql(parser, sql, proxyDialect);
     } catch (e) {
         if (isDebugLoggingEnabled()) {
             console.debug('[sqlParser] AST parse failed:', e);
@@ -1380,7 +1380,7 @@ function parseSqlForDialect(sql: string, dialect: SqlDialect, options: ParseOpti
             // Unsupported dialects use an existing grammar with their own identifier semantics.
             const parserDialect = getParserGrammar(targetDialect);
             try {
-                const parsed = parser.astify(sqlText, { database: parserDialect });
+                const parsed = astifySql(parser, sqlText, parserDialect);
                 parsedSql = sqlText;
                 return parsed;
             } catch (parseError) {
