@@ -451,13 +451,15 @@ export function extractQueryLabel(sql: string, fallbackIndex?: number): string {
     const normalized = stripped.replace(/\s+/g, ' ').trim();
 
     const patterns: Array<{ regex: RegExp; format: (m: RegExpMatchArray) => string }> = [
-        { regex: /^INSERT\s+INTO\s+(\S+)/i, format: m => `INSERT ${m[1]}` },
-        { regex: /^CREATE\s+(?:OR\s+REPLACE\s+)?(?:TEMP(?:ORARY)?\s+)?(TABLE|VIEW|INDEX|FUNCTION|PROCEDURE)\s+(?:IF\s+NOT\s+EXISTS\s+)?(\S+)/i, format: m => `CREATE ${m[2]}` },
+        { regex: /^INSERT\s+(?:INTO|OVERWRITE)\s+(?:TABLE\s+)?(?!(?:LOCAL\s+)?DIRECTORY\b)(\S+)/i, format: m => `INSERT ${m[1]}` },
+        { regex: /^CREATE\s+(?:OR\s+(?:REPLACE|REFRESH)\s+)?(?:(?:GLOBAL\s+)?TEMP(?:ORARY)?\s+|EXTERNAL\s+|STREAMING\s+|LIVE\s+|MATERIALIZED\s+)?(TABLE|VIEW|INDEX|FUNCTION|PROCEDURE)\s+(?:IF\s+NOT\s+EXISTS\s+)?(\S+)/i, format: m => `CREATE ${m[2]}` },
         { regex: /^UPDATE\s+(\S+)/i, format: m => `UPDATE ${m[1]}` },
         { regex: /^DELETE\s+FROM\s+(\S+)/i, format: m => `DELETE ${m[1]}` },
-        { regex: /^MERGE\s+INTO\s+(\S+)/i, format: m => `MERGE ${m[1]}` },
+        { regex: /^MERGE\s+(?:WITH\s+SCHEMA\s+EVOLUTION\s+)?INTO\s+(\S+)/i, format: m => `MERGE ${m[1]}` },
         { regex: /^ALTER\s+TABLE\s+(\S+)/i, format: m => `ALTER ${m[1]}` },
         { regex: /^DROP\s+(TABLE|VIEW)\s+(?:IF\s+EXISTS\s+)?(\S+)/i, format: m => `DROP ${m[2]}` },
+        // WITH ... INSERT: name the write target rather than the first CTE.
+        { regex: /^WITH\s[\s\S]*?\)\s*INSERT\s+(?:INTO|OVERWRITE)\s+(?:TABLE\s+)?(?!(?:LOCAL\s+)?DIRECTORY\b)(\S+)/i, format: m => `INSERT ${m[1]}` },
         { regex: /^WITH\s+(\w+)\s+AS/i, format: m => `CTE ${m[1]}` },
         { regex: /^SELECT\s+[\s\S]*?\bFROM\s+(\S+)/i, format: m => `SELECT ${m[1]}` },
     ];

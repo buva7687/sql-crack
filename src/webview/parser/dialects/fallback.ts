@@ -290,7 +290,7 @@ export function regexFallbackParse(sql: string, dialect: SqlDialect): ParseResul
         // FOR UPDATE, ON DUPLICATE KEY UPDATE, and ON UPDATE CASCADE are not
         // table references.
         new RegExp(`(?<!\\b(?:FOR|KEY|ON)\\s+)\\bUPDATE\\s+(?!SET\\b)(${qualifiedIdentifier})`, 'giu'),
-        new RegExp(`\\bMERGE\\s+INTO\\s+(${qualifiedIdentifier})`, 'giu'),
+        new RegExp(`\\bMERGE\\s+(?:WITH\\s+SCHEMA\\s+EVOLUTION\\s+)?INTO\\s+(${qualifiedIdentifier})`, 'giu'),
         new RegExp(`\\bUSING\\s+(${qualifiedIdentifier})`, 'giu'),
     ];
 
@@ -438,7 +438,7 @@ export function regexFallbackParse(sql: string, dialect: SqlDialect): ParseResul
             });
         }
 
-        const mergeTargetMatch = commentStripped.match(new RegExp(`MERGE\\s+INTO\\s+(${qualifiedIdentifier})`, 'iu'));
+        const mergeTargetMatch = commentStripped.match(new RegExp(`MERGE\\s+(?:WITH\\s+SCHEMA\\s+EVOLUTION\\s+)?INTO\\s+(${qualifiedIdentifier})`, 'iu'));
         const mergeSourceMatch = commentStripped.match(new RegExp(`USING\\s+(${qualifiedIdentifier})`, 'iu'));
 
         if (mergeTargetMatch && mergeSourceMatch) {

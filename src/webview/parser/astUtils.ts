@@ -1,1 +1,1 @@
-export { unwrapIdentifierValue } from '../../shared/astUtils';
+export { repairJoinKeywordAliases, unwrapIdentifierValue } from '../../shared/astUtils';

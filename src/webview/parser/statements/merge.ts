@@ -225,7 +225,7 @@ export function tryParseCompatibleMergeStatement(sql: string, dialect: SqlDialec
     }
 
     const commentStripped = stripSqlComments(sql);
-    const mergeTargetMatch = commentStripped.match(new RegExp(`\\bMERGE\\s+INTO\\s+(${QUALIFIED_IDENTIFIER})`, 'iu'));
+    const mergeTargetMatch = commentStripped.match(new RegExp(`\\bMERGE\\s+(?:WITH\\s+SCHEMA\\s+EVOLUTION\\s+)?INTO\\s+(${QUALIFIED_IDENTIFIER})`, 'iu'));
     if (!mergeTargetMatch) {
         return null;
     }

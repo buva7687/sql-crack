@@ -8,6 +8,7 @@ import {
 import { regexFallbackParse } from './parser/dialects/fallback';
 import { annotateDatabricksNodes, collectDatabricksAnnotations, restoreDatabricksAst, rewriteDatabricksSyntax } from './parser/dialects/databricks';
 import { getParserGrammar } from '../shared/dialect';
+import { repairJoinKeywordAliases } from './parser/astUtils';
 import {
     collapseSnowflakePaths,
     hasOracleHints,
@@ -1462,6 +1463,7 @@ function parseSqlForDialect(sql: string, dialect: SqlDialect, options: ParseOpti
             });
         }
         const statements = (Array.isArray(ast) ? ast : [ast]).filter(Boolean);
+        repairJoinKeywordAliases(statements);
         const databricksAnnotations = effectiveDialect === 'Databricks' ? collectDatabricksAnnotations(originalSql) : null;
         if (databricksAnnotations) { restoreDatabricksAst(statements, databricksAnnotations); }
 

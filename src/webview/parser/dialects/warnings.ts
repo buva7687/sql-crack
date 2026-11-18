@@ -180,7 +180,7 @@ export function detectDialectSpecificSyntax(context: ParserContext, sql: string,
         });
     }
 
-    const hasMerge = /\bMERGE\s+INTO\b/i.test(strippedSql);
+    const hasMerge = /\bMERGE\s+(?:WITH\s+SCHEMA\s+EVOLUTION\s+)?INTO\b/i.test(strippedSql);
     if (hasMerge) {
         const dialectsWithMerge = ['TransactSQL', 'Oracle', 'Snowflake', 'BigQuery', 'Teradata', 'Databricks'];
         if (!dialectsWithMerge.includes(currentDialect)) {

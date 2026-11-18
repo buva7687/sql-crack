@@ -21,6 +21,8 @@ export interface DatabricksAnnotations {
     joins: Array<{ key: string; joinType: string }>;
     /** `VERSION AS OF 12`, `@v12`, keyed by relation and alias. */
     timeTravel: Array<{ key: string; detail: string }>;
+    /** `LATERAL VIEW fn(...) alias AS col, ...` column names, keyed by lower-case alias. */
+    lateralColumns: Array<{ alias: string; columns: string[] }>;
     /** Column types the proxy grammar cannot parse, keyed by lower-case column name. */
     columnTypes: Map<string, string>;
     /** Databricks object kinds rewritten to a plain table or view. */
@@ -191,6 +193,7 @@ interface LateralView {
     functionName: string;
     call: string;
     alias?: string;
+    columns: string[];
 }
 
 /** Parse every `LATERAL VIEW [OUTER] fn(args) [alias] [AS col, ...]` clause. */
@@ -202,6 +205,7 @@ function findLateralViews(sql: string, masked: string): LateralView[] {
         if (close < 0) { continue; }
         let cursor = close + 1;
         let alias: string | undefined;
+        let columnNames: string[] = [];
         const tableAlias = new RegExp(String.raw`\s+(?!AS\b)(${PART})`, 'iy');
         tableAlias.lastIndex = cursor;
         const aliasMatch = tableAlias.exec(masked);
@@ -214,7 +218,9 @@ function findLateralViews(sql: string, masked: string): LateralView[] {
         const columnMatch = columns.exec(masked);
         if (columnMatch) {
             const listStart = cursor + columnMatch[0].length - columnMatch[1].length;
-            alias ??= sql.slice(listStart, cursor + columnMatch[0].length).split(',')[0].trim();
+            columnNames = sql.slice(listStart, cursor + columnMatch[0].length).split(',')
+                .map(name => name.trim().replace(/^[`"]|[`"]$/g, ''));
+            alias ??= columnNames[0];
             cursor += columnMatch[0].length;
         }
         views.push({
@@ -224,6 +230,7 @@ function findLateralViews(sql: string, masked: string): LateralView[] {
             functionName: match[2],
             call: `${match[2]}${sql.slice(open, close + 1)}`,
             alias,
+            columns: columnNames,
         });
     }
     return views;
@@ -627,7 +634,7 @@ export function collectDatabricksColumnTypes(sql: string): Array<Map<string, str
 /** Collect what the rewrites remove, from the original SQL. */
 export function collectDatabricksAnnotations(sql: string): DatabricksAnnotations {
     const masked = maskDatabricksSql(sql);
-    const annotations: DatabricksAnnotations = { joins: [], timeTravel: [], columnTypes: new Map() };
+    const annotations: DatabricksAnnotations = { joins: [], timeTravel: [], lateralColumns: [], columnTypes: new Map() };
 
     const join = new RegExp(String.raw`\b((?:LEFT\s+)?(?:SEMI|ANTI))\s+JOIN\s+(${QUALIFIED})`, 'gi');
     for (const match of masked.matchAll(join)) {
@@ -640,6 +647,9 @@ export function collectDatabricksAnnotations(sql: string): DatabricksAnnotations
 
     for (const view of findLateralViews(sql, masked)) {
         annotations.joins.push({ key: relationKey(view.functionName, view.alias), joinType: view.outer ? 'LATERAL VIEW OUTER' : 'LATERAL VIEW' });
+        if (view.alias && view.columns.length) {
+            annotations.lateralColumns.push({ alias: view.alias.replace(/^[`"]|[`"]$/g, '').toLowerCase(), columns: view.columns });
+        }
     }
 
     const travel = new RegExp(String.raw`(${QUALIFIED})(?:@(v\d+|\d{8,17})\b|\s+(?:FOR\s+)?(VERSION|TIMESTAMP|SYSTEM_VERSION|SYSTEM_TIME)\s+AS\s+OF\s+)`, 'gi');
@@ -711,12 +721,12 @@ export function restoreDatabricksAst(ast: unknown, annotations: DatabricksAnnota
     visit(ast);
 }
 
-/** Show removed time-travel clauses on the matching table nodes. */
+/** Show removed time-travel clauses and LATERAL VIEW columns on the matching table nodes. */
 export function annotateDatabricksNodes(
-    nodes: Array<{ type: string; label: string; alias?: string; details?: string[]; description?: string; accessMode?: string; children?: any[] }>,
+    nodes: Array<{ type: string; label: string; alias?: string; details?: string[]; description?: string; accessMode?: string; tableCategory?: string; children?: any[] }>,
     annotations: DatabricksAnnotations,
 ): void {
-    if (!annotations.timeTravel.length && !annotations.objectKind) { return; }
+    if (!annotations.timeTravel.length && !annotations.lateralColumns.length && !annotations.objectKind) { return; }
     const visit = (list: typeof nodes): void => {
         for (const node of list) {
             if (node.type === 'table') {
@@ -726,6 +736,14 @@ export function annotateDatabricksNodes(
                     ?? annotations.timeTravel.find(entry => entry.key === unaliased);
                 if (travel && !node.details?.includes(travel.detail)) {
                     node.details = [...(node.details ?? []), travel.detail];
+                }
+                const alias = (node.alias ?? node.label).toLowerCase();
+                const lateral = node.tableCategory === 'table_function'
+                    ? annotations.lateralColumns.find(entry => entry.alias === alias)
+                    : undefined;
+                const columnsDetail = lateral ? `Columns: ${lateral.columns.join(', ')}` : '';
+                if (lateral && !node.details?.includes(columnsDetail)) {
+                    node.details = [...(node.details ?? []), columnsDetail];
                 }
             }
             if (annotations.objectKind && node.accessMode === 'write') {

@@ -204,3 +204,51 @@ describe('Databricks join metadata', () => {
         expect(getJoinColorFeature('LEFT ANTI JOIN')).not.toBe(getJoinColorFeature('LEFT JOIN'));
     });
 });
+
+describe('Databricks follow-up gaps', () => {
+    it.each([
+        ['Databricks', 'WITH recent AS (SELECT * FROM bronze.orders) INSERT OVERWRITE silver.orders SELECT * FROM recent'],
+        ['Databricks', "WITH recent AS (SELECT * FROM bronze.orders) INSERT OVERWRITE TABLE silver.orders PARTITION (dt = '2026') SELECT id FROM recent"],
+        ['Hive', 'WITH recent AS (SELECT * FROM bronze.orders) INSERT OVERWRITE TABLE silver.orders SELECT * FROM recent'],
+    ])('models %s WITH ... INSERT OVERWRITE as an overwrite', (queryDialect, sql) => {
+        const result = parseSql(sql, queryDialect as SqlDialect, { allowDialectFallback: false });
+        const nodes = flatten(result.nodes);
+        expect(result.partial).toBeUndefined();
+        expect(nodes.some(node => node.type === 'result' && node.label === 'INSERT OVERWRITE orders')).toBe(true);
+        expect(nodes.some(node => node.type === 'cte' && node.label === 'WITH recent')).toBe(true);
+        expect(nodes.some(node => node.type === 'table' && node.label === 'orders' && node.accessMode !== 'write')).toBe(true);
+    });
+
+    it('merges leading CTEs with a WITH list inside the INSERT OVERWRITE query', () => {
+        const result = parseSql('WITH a AS (SELECT * FROM s1) INSERT OVERWRITE t WITH b AS (SELECT * FROM a JOIN s2 ON a.id = s2.id) SELECT * FROM b', dialect, { allowDialectFallback: false });
+        const nodes = flatten(result.nodes);
+        expect(result.partial).toBeUndefined();
+        expect(nodes.filter(node => node.type === 'cte').map(node => node.label).sort()).toEqual(['WITH a', 'WITH b']);
+        expect(nodes.some(node => node.type === 'result' && node.label === 'INSERT OVERWRITE t')).toBe(true);
+    });
+
+    it('shows LATERAL VIEW column names on the generator node', () => {
+        const nodes = flatten(parseSql('SELECT id, pos, item FROM orders LATERAL VIEW posexplode(items) x AS pos, item', dialect).nodes);
+        const generator = nodes.find(node => node.tableCategory === 'table_function');
+        expect(generator?.details).toEqual(expect.arrayContaining(['Function: posexplode', 'Columns: pos, item']));
+        expect(nodes.find(node => node.label === 'orders')?.alias).toBeUndefined();
+    });
+
+    it('reads the target of MERGE WITH SCHEMA EVOLUTION', () => {
+        const sql = 'MERGE WITH SCHEMA EVOLUTION INTO main.s.tgt USING main.s.src ON tgt.id = src.id WHEN MATCHED THEN UPDATE SET *';
+        const flow = parseSql(sql, dialect, { allowDialectFallback: false });
+        expect(flow.partial).toBeUndefined();
+        expect(flatten(flow.nodes).filter(node => node.accessMode === 'write').map(node => node.label)).toContain('MERGE INTO tgt');
+
+        const references = new ReferenceExtractor().extractReferencesWithStatus(`${sql};`, '/a.sql', dialect).references;
+        expect(references.map(ref => [ref.referenceType, ref.tableName])).toEqual(expect.arrayContaining([['merge', 'tgt'], ['select', 'src']]));
+    });
+});
+
+describe('INSERT OVERWRITE approximation', () => {
+    it('does not show leading CTE names as source tables when the query needs approximating', () => {
+        const sql = 'WITH recent AS (SELECT * FROM events WHERE ts >= current_timestamp() - INTERVAL 1 DAY) INSERT OVERWRITE main.r.views SELECT url, count(*) FROM recent GROUP BY ALL';
+        const nodes = flatten(parseSql(sql, 'MySQL', { allowDialectFallback: false }).nodes);
+        expect(nodes.filter(node => node.type === 'table').map(node => node.label).sort()).toEqual(['events', 'views']);
+    });
+});

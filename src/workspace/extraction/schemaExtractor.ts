@@ -162,7 +162,7 @@ export class SchemaExtractor {
                 const ast = parseWorkspaceStatement(this.parser, normalizedSql.slice(start, end).replace(/;\s*$/, ''), dbDialect);
                 const columnTypes = databricksColumnTypes?.[statementIndex];
                 if (columnTypes?.size) {
-                    restoreDatabricksAst(ast, { joins: [], timeTravel: [], columnTypes });
+                    restoreDatabricksAst(ast, { joins: [], timeTravel: [], lateralColumns: [], columnTypes });
                 }
                 const statements = Array.isArray(ast) ? ast : [ast];
                 for (const stmt of statements) {

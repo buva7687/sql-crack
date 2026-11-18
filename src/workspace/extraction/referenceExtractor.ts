@@ -2034,7 +2034,7 @@ export class ReferenceExtractor {
             rawName: match[3] || match[2] || match[1],
         });
         const targetRegex = new RegExp(
-            `\\bMERGE(?:\\s+INTO)?\\s+${qualifiedPattern}`,
+            `\\bMERGE(?:\\s+WITH\\s+SCHEMA\\s+EVOLUTION)?(?:\\s+INTO)?\\s+${qualifiedPattern}`,
             'gi'
         );
         let match: RegExpExecArray | null;
