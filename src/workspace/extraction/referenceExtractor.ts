@@ -22,6 +22,8 @@ import { countStartsAtOrBefore, dialectSupportsBackslashEscapes, dialectSupports
 import type { SetOperationTree, StripSqlCommentsOptions } from '../../shared';
 import { selectMultiTableUpdateTargets } from '../../shared/dmlTargets';
 import { parseWorkspaceStatement, preprocessSqlForWorkspaceParsing } from '../parserConfig';
+import { buildMergeSourceQuery, splitMergeStatement } from './mergeStatement';
+import type { MergeStatementParts } from './mergeStatement';
 import { getIdentifierSemantics, getQualifiedKey } from '../identifiers';
 import { REFERENCE_SQL_RESERVED_WORDS, TERADATA_RESERVED_WORDS } from './constants';
 import type {
@@ -298,6 +300,7 @@ export class ReferenceExtractor {
 
         const dbDialect = this.mapDialect(dialect);
         let fallbackReferences: TableReference[] | undefined;
+        const structuredMergeStatements = new Set<number>();
         // Parse independently: unsupported syntax must not erase successful statements.
         for (let stmtIndex = 0; stmtIndex < statementBoundaries.length; stmtIndex++) {
             const start = statementBoundaries[stmtIndex];
@@ -306,6 +309,14 @@ export class ReferenceExtractor {
             if (!structuralStatement.trim()) {continue;}
             const referenceStart = references.length;
             const parsedStart = parsedStatements.length;
+            // No node-sql-parser grammar parses MERGE (T-SQL misreads it as variable
+            // assignments). Parse its sources as one SELECT instead; the target
+            // comes from the statement-scoped MERGE pass below.
+            const mergeParts = splitMergeStatement(structuralStatement);
+            if (mergeParts && this.extractMergeSources(normalizedSql, start, end, mergeParts, filePath, dbDialect, references, stmtIndex)) {
+                structuredMergeStatements.add(stmtIndex);
+                continue;
+            }
             try {
                 const ast = parseWorkspaceStatement(this.parser, normalizedSql.slice(start, end), dbDialect);
                 const statements = (Array.isArray(ast) ? ast : [ast]).filter(Boolean) as AstStatement[];
@@ -334,10 +345,9 @@ export class ReferenceExtractor {
             }
         }
 
-        // MERGE remains unsupported or only partially supported by several
-        // node-sql-parser dialects. Extract its target/source from a masked,
-        // statement-scoped fallback even when another statement parsed cleanly.
-        references.push(...this.extractMergeWithRegex(normalizedSql, filePath));
+        // MERGE targets always come from this masked, statement-scoped pass. Its
+        // USING sources come from here only when the structured pass above failed.
+        references.push(...this.extractMergeWithRegex(normalizedSql, filePath, structuredMergeStatements, scopedCteNames));
 
         const identifierSemantics = getIdentifierSemantics(dialect);
         for (const reference of references) {
@@ -2014,7 +2024,51 @@ export class ReferenceExtractor {
         return masked.join('');
     }
 
-    private extractMergeWithRegex(sql: string, filePath: string): TableReference[] {
+    /**
+     * Extract a MERGE statement's sources by parsing its CTEs, USING source and
+     * ON/WHEN subqueries as one SELECT. Returns false when that SELECT does not parse.
+     */
+    private extractMergeSources(
+        sql: string,
+        start: number,
+        end: number,
+        parts: MergeStatementParts,
+        filePath: string,
+        dbDialect: string,
+        references: TableReference[],
+        statementIndex: number
+    ): boolean {
+        const statementSql = sql.slice(start, end);
+        const referenceStart = references.length;
+        try {
+            const ast = parseWorkspaceStatement(this.parser, buildMergeSourceQuery(statementSql, parts), dbDialect);
+            const statements = (Array.isArray(ast) ? ast : [ast]).filter(Boolean) as AstStatement[];
+            for (const stmt of statements) {
+                this.extractFromStatement(stmt, filePath, sql, references, this.createAliasMap(), 0, statementIndex);
+            }
+        } catch {
+            references.length = referenceStart;
+            return false;
+        }
+        if (!parts.sourceIsQuery) {
+            // A named source keeps its MERGE USING context and the USING line.
+            const rawName = statementSql.slice(parts.sourceStart, parts.sourceEnd).trim().split(/\s+/)[0]?.split('.').pop();
+            const source = references.slice(referenceStart).find(reference =>
+                reference.referenceType === 'select' && this.identifierMatches(rawName, reference.tableName));
+            if (source) {
+                source.context = 'MERGE USING';
+                source.lineNumber = this.getLineNumberAtIndex(sql, start + parts.sourceStart);
+            }
+        }
+        return true;
+    }
+
+    private extractMergeWithRegex(
+        sql: string,
+        filePath: string,
+        structuredStatements: Set<number> = new Set(),
+        scopedCteNames: Map<number, Set<string>> = new Map()
+    ): TableReference[] {
         const references: TableReference[] = [];
         const cacheHit = this.locationSearchSource === sql;
         const searchableSql = cacheHit
@@ -2064,11 +2118,17 @@ export class ReferenceExtractor {
         while ((match = usingRegex.exec(searchableSql)) !== null) {
             const statementIndex = this.getStatementIndex(statementBoundaries, match.index);
             const statementStart = statementBoundaries[statementIndex] ?? 0;
-            if (!/\bMERGE\b/i.test(searchableSql.slice(statementStart, match.index))) {
+            if (structuredStatements.has(statementIndex)
+                || !/\bMERGE\b/i.test(searchableSql.slice(statementStart, match.index))) {
                 continue;
             }
             const { rawName, rawSchema, rawCatalog } = parts(match);
             const tableName = this.unquoteIdentifier(rawName);
+            // USING a CTE of the same statement reads the CTE, not a table.
+            if (!rawSchema && scopedCteNames.get(statementIndex)?.has(
+                this.getIdentifierIdentity(tableName, this.isQuotedIdentifier(rawName)))) {
+                continue;
+            }
             references.push({
                 tableName,
                 schema: rawSchema ? this.unquoteIdentifier(rawSchema) : undefined,
