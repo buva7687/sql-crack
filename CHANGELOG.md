@@ -12,6 +12,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Automatic detection of Databricks SQL, and a hint to switch to Databricks when its syntax appears under another dialect.
 
 ### Fixed
+- Stop listing CTE names under "Tables Used" and in the table count, in every dialect. A CTE referenced more than once no longer raises a "Table is accessed N times" hint suggesting a CTE.
 - Preserve identifiers named `variant` and comparison expressions when rewriting Databricks complex types.
 - Keep Databricks semi/anti joins and time-travel details attached to the correct query and relation, including embedded INSERT queries. Exclude right-side semi/anti columns and `SELECT * EXCEPT` columns from wildcard lineage.
 - Preserve quoted `CROSS`/`NATURAL` aliases when repairing joins, and ignore INSERT text inside CTE string literals when naming query tabs.
