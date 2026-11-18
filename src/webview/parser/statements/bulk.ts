@@ -2,6 +2,8 @@ import { Parser } from 'node-sql-parser';
 import type { FlowEdge, FlowNode, ParseResult, QueryStats, SqlDialect } from '../../types';
 import type { ParserContext } from '../context';
 import { findMatchingParen, stripSqlComments } from '../dialects/preprocessing';
+import { preprocessDatabricksSyntax } from '../dialects/databricks';
+import { getParserGrammar } from '../../../shared/dialect';
 
 type GenIdFn = (prefix: string) => string;
 type ProcessSelectFn = (
@@ -182,14 +184,10 @@ function extractEndpoint(raw: string): ParsedEndpoint | null {
 
 function parseSelectAst(selectSql: string, dialect: SqlDialect): any | null {
     const parser = new Parser();
-    const parserDialect = dialect === 'Oracle'
-        ? 'PostgreSQL'
-        : dialect === 'Teradata'
-            ? 'MySQL'
-            : dialect;
+    const parserDialect = getParserGrammar(dialect);
 
     try {
-        return parser.astify(selectSql, { database: parserDialect });
+        return parser.astify(preprocessDatabricksSyntax(selectSql, dialect) ?? selectSql, { database: parserDialect });
     } catch {
         return null;
     }
@@ -573,7 +571,8 @@ function parseInsertOverwriteStatement(args: TryParseBulkStatementArgs, stripped
         return null;
     }
 
-    const tableMatch = strippedSql.match(/^INSERT\s+OVERWRITE\s+TABLE\s+([^\s(]+)\s+([\s\S]+)$/i);
+    // Spark makes TABLE optional and allows a static PARTITION (...) spec.
+    const tableMatch = strippedSql.match(/^INSERT\s+OVERWRITE\s+(?:TABLE\s+)?(?!(?:LOCAL\s+)?DIRECTORY\b)([^\s(]+)\s*(?:PARTITION\s*\([^)]*\)\s*)?(?:IF\s+NOT\s+EXISTS\s+)?([\s\S]+)$/i);
     const directoryMatch = strippedSql.match(/^INSERT\s+OVERWRITE\s+(?:LOCAL\s+)?DIRECTORY\s+('(?:''|[^'])*'|"(?:[^"]|"")*"|\S+)\s+([\s\S]+)$/i);
 
     const nodes: FlowNode[] = [];

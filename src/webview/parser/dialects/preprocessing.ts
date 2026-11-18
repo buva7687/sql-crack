@@ -1,32 +1,13 @@
 import type { SqlDialect } from '../../types';
 import { dialectSupportsHashComments, getDollarQuoteDelimiterAt, isPostgresJsonPathOperatorAt, maskSqlCommentsPreservingPositions } from '../../../shared';
 import { preprocessJinjaTemplates } from './jinjaPreprocessor';
+import { preprocessDatabricksSyntax } from './databricks';
+
+export { preprocessDatabricksSyntax };
 
 interface TextRewrite {
     start: number;
     end: number;
-}
-
-/** Normalize Databricks delimited identifiers for the Snowflake proxy grammar. */
-export function preprocessDatabricksSyntax(sql: string, dialect: SqlDialect): string | null {
-    if (dialect !== 'Databricks') {
-        return null;
-    }
-    const masked = maskSqlCommentsPreservingPositions(sql, {
-        hashComments: false, backslashEscapes: true, dollarQuotes: false,
-    });
-    // Consume whole string literals before looking for identifiers. Incomplete
-    // strings consume the remaining input so their backticks cannot be rewritten.
-    const tokens = /'(?:\\[\s\S]|''|[^'\\])*(?:'|$)|"(?:\\[\s\S]|""|[^"\\])*(?:"|$)|`(?:``|[^`])*`/g;
-    const rewrites: Array<TextRewrite & { replacement: string }> = [];
-    let match: RegExpExecArray | null;
-    while ((match = tokens.exec(masked)) !== null) {
-        if (match[0][0] === '`') {
-            const identifier = match[0].slice(1, -1).replace(/``/g, '`').replace(/"/g, '""');
-            rewrites.push({ start: match.index, end: tokens.lastIndex, replacement: `"${identifier}"` });
-        }
-    }
-    return rewrites.length ? applyTextRewrites(sql, rewrites, rewrite => rewrite.replacement) : null;
 }
 
 /** Apply position-based rewrites in one pass instead of copying the full SQL per match. */

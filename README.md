@@ -152,7 +152,7 @@ Analyze change impact (MODIFY/RENAME/DROP) with severity indicators, grouped tra
 
 MySQL • PostgreSQL • SQL Server • MariaDB • SQLite • Snowflake • BigQuery • Redshift • Hive • Athena • Trino • Oracle • Teradata • Databricks
 
-Databricks support is in development for 1.1.0. Core SELECT queries, backtick identifiers and `catalog.schema.table` paths are supported. Delta time travel, pipeline syntax and Databricks-specific statements are planned.
+Databricks SQL parses through the Snowflake grammar after compatibility rewrites. Tables, joins and write targets are kept; storage options, sampling and time travel are left out of the graph, and time travel is listed on the table node. `MERGE` statements are mapped by a compatibility parser.
 
 ---
 

@@ -61,3 +61,15 @@ export function shouldSyncRuntimeDefaultDialect(
 
     return !autoDetectDialect || previousDefaultDialect !== requestedDefaultDialect;
 }
+
+/**
+ * node-sql-parser grammar used for a dialect. Oracle, Teradata and Databricks
+ * have no grammar of their own and parse through a close relative after their
+ * compatibility rewrites.
+ */
+export function getParserGrammar(dialect: string): string {
+    if (dialect === 'Oracle') { return 'PostgreSQL'; }
+    if (dialect === 'Teradata') { return 'MySQL'; }
+    if (dialect === 'Databricks') { return 'Snowflake'; }
+    return dialect;
+}

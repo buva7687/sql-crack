@@ -63,12 +63,13 @@ describe('Databricks core SQL support', () => {
         }));
     });
 
-    it('keeps unsupported time travel explicitly partial', () => {
+    it('parses time travel and lists it on the table node', () => {
         const sql = 'SELECT id FROM main.sales.orders VERSION AS OF 12';
         const result = parseSql(sql, dialect, { allowDialectFallback: false });
 
-        expect(result.partial).toBe(true);
+        expect(result.partial).toBeUndefined();
         expect(result.sql).toBe(sql);
+        expect(result.nodes.find(node => node.label === 'orders')?.details).toContain('Time travel: Version 12');
     });
 
     it('normalizes escaped identifiers while preserving literals and comments', () => {

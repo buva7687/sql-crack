@@ -46,7 +46,10 @@ function extractIdentifierName(node: any): string | null {
         return parts.length > 0 ? parts.join('.') : null;
     }
 
-    const db = extractIdentifierName(node.db || node.schema);
+    // Three-part names carry `catalog` and `schema`; `db` then repeats the catalog.
+    const catalog = extractIdentifierName(node.catalog);
+    const schema = extractIdentifierName(node.schema);
+    const db = catalog && schema ? `${catalog}.${schema}` : extractIdentifierName(node.db || node.schema);
     const table = extractIdentifierName(node.table || node.view || node.name);
     if (db && table) {
         return `${db}.${table}`;
@@ -664,6 +667,19 @@ const SESSION_COMMAND_PATTERNS: Array<{
     description: (match: RegExpMatchArray) => string;
     dialects?: string[];
 }> = [
+    // Databricks maintenance and catalog commands. They act on one table and
+    // read or write no other relation, so they render as a single node.
+    { pattern: /^OPTIMIZE\s+(\S+)(?:\s+WHERE\s+[\s\S]*?)?(?:\s+ZORDER\s+BY\s*\(([^)]*)\))?\s*$/i, type: 'OPTIMIZE', description: (m) => `Optimize table: ${m[1]}${m[2] ? ` (Z-order by ${m[2].trim()})` : ''}`, dialects: ['Databricks'] },
+    { pattern: /^VACUUM\s+(\S+)/i, type: 'VACUUM', description: (m) => `Vacuum table: ${m[1]}`, dialects: ['Databricks'] },
+    { pattern: /^ANALYZE\s+TABLE\s+(\S+)/i, type: 'ANALYZE TABLE', description: (m) => `Compute statistics: ${m[1]}`, dialects: ['Databricks'] },
+    { pattern: /^REFRESH\s+(STREAMING\s+TABLE|MATERIALIZED\s+VIEW|TABLE|FOREIGN\s+(?:CATALOG|SCHEMA|TABLE))\s+(\S+)/i, type: 'REFRESH', description: (m) => `Refresh ${m[1].toLowerCase().replace(/\s+/g, ' ')}: ${m[2]}`, dialects: ['Databricks'] },
+    { pattern: /^(?:LAZY\s+)?CACHE\s+TABLE\s+(\S+)/i, type: 'CACHE TABLE', description: (m) => `Cache table: ${m[1]}`, dialects: ['Databricks'] },
+    { pattern: /^UNCACHE\s+TABLE\s+(?:IF\s+EXISTS\s+)?(\S+)/i, type: 'UNCACHE TABLE', description: (m) => `Uncache table: ${m[1]}`, dialects: ['Databricks'] },
+    { pattern: /^RESTORE\s+TABLE\s+(\S+)\s+TO\s+(VERSION|TIMESTAMP)\s+AS\s+OF\s+(.+)/i, type: 'RESTORE TABLE', description: (m) => `Restore ${m[1]} to ${m[2].toLowerCase()} ${m[3].trim()}`, dialects: ['Databricks'] },
+    { pattern: /^CONVERT\s+TO\s+DELTA\s+(\S+)/i, type: 'CONVERT TO DELTA', description: (m) => `Convert to Delta: ${m[1]}`, dialects: ['Databricks'] },
+    { pattern: /^(?:FSCK|MSCK)\s+REPAIR\s+TABLE\s+(\S+)/i, type: 'REPAIR TABLE', description: (m) => `Repair table: ${m[1]}`, dialects: ['Databricks'] },
+    { pattern: /^(?:DESCRIBE|DESC)\s+(HISTORY|DETAIL)\s+(\S+)/i, type: 'DESCRIBE', description: (m) => `Describe ${m[1].toLowerCase()}: ${m[2]}`, dialects: ['Databricks'] },
+    { pattern: /^USE\s+(CATALOG|SCHEMA)\s+(\S+)/i, type: 'USE', description: (m) => `Switch to ${m[1].toLowerCase()}: ${m[2]}`, dialects: ['Databricks'] },
     { pattern: /^USE\s+WAREHOUSE\s+(\S+)/i, type: 'USE WAREHOUSE', description: (m) => `Switch to warehouse: ${m[1]}`, dialects: ['Snowflake'] },
     { pattern: /^USE\s+DATABASE\s+(\S+)/i, type: 'USE DATABASE', description: (m) => `Switch to database: ${m[1]}` },
     { pattern: /^USE\s+SCHEMA\s+(\S+)/i, type: 'USE SCHEMA', description: (m) => `Switch to schema: ${m[1]}` },

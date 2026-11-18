@@ -12,6 +12,7 @@ import {
 } from './types';
 import { dialectSupportsBackslashEscapes, dialectSupportsHashComments, escapeRegex, getDollarQuoteDelimiterAt, isPostgresJsonPathOperatorAt, maskSqlCommentsPreservingPositions, quotedStringAllowsBackslashEscapes, stripSqlComments, TextOffsetIndex, unwrapIdentifierValue } from '../../shared';
 import { parseWorkspaceStatement, preprocessSqlForWorkspaceParsing } from '../parserConfig';
+import { collectDatabricksColumnTypes, restoreDatabricksAst } from '../../webview/parser/dialects/databricks';
 import { getIdentifierSemantics } from '../identifiers';
 import { SCHEMA_SQL_RESERVED_WORDS } from './constants';
 
@@ -140,6 +141,8 @@ export class SchemaExtractor {
             : this.createSqlSearchViews(normalizedSql);
 
         const dbDialect = this.mapDialect(dialect);
+        // Complex Databricks column types are parsed as JSON; restore them per statement.
+        const databricksColumnTypes = dialect === 'Databricks' ? collectDatabricksColumnTypes(sql) : undefined;
         let fallbackDefinitions: SchemaDefinition[] | undefined;
         const statementStarts = [0];
         for (let index = 0; index < normalizedViews.structuralSql.length; index++) {
@@ -157,6 +160,10 @@ export class SchemaExtractor {
             const definitionStart = definitions.length;
             try {
                 const ast = parseWorkspaceStatement(this.parser, normalizedSql.slice(start, end).replace(/;\s*$/, ''), dbDialect);
+                const columnTypes = databricksColumnTypes?.[statementIndex];
+                if (columnTypes?.size) {
+                    restoreDatabricksAst(ast, { joins: [], timeTravel: [], columnTypes });
+                }
                 const statements = Array.isArray(ast) ? ast : [ast];
                 for (const stmt of statements) {
                     if (!stmt) {continue;}
@@ -702,7 +709,8 @@ export class SchemaExtractor {
     private createHeaderRegex(type: 'table' | 'view'): RegExp {
         const keyword = type === 'table' ? 'TABLE' : 'VIEW';
         return new RegExp(
-            `(?<![\\w$#@])CREATE\\s+(?:OR\\s+REPLACE\\s+)?(?:TEMP(?:ORARY)?\\s+)?` +
+            // Databricks adds OR REFRESH, STREAMING and LIVE tables.
+            `(?<![\\w$#@])CREATE\\s+(?:OR\\s+(?:REPLACE|REFRESH)\\s+)?(?:TEMP(?:ORARY)?\\s+|STREAMING\\s+|LIVE\\s+)?` +
             `(?:MATERIALIZED\\s+)?${keyword}\\s+(?:IF\\s+NOT\\s+EXISTS\\s+)?` +
             `(${SQL_IDENTIFIER_PATTERN})(?:\\s*\\.\\s*(${SQL_IDENTIFIER_PATTERN})?)?`
                 + `(?:\\s*\\.\\s*(${SQL_IDENTIFIER_PATTERN}))?`,

@@ -8,7 +8,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Added
-- Initial Databricks dialect selection with Spark aliases, core query parsing, three-part relation identities and backtick CTE support in SQL Flow and Workspace extraction. Delta and pipeline syntax remain in development.
+- Databricks SQL dialect, with Spark aliases, in SQL Flow and Workspace extraction. Covers three-part Unity Catalog names, backtick identifiers, Delta tables (`USING DELTA`, table options, complex column types, identity columns), `MERGE` with `UPDATE SET *` / `INSERT *` / `WHEN NOT MATCHED BY SOURCE`, `INSERT OVERWRITE` and `REPLACE WHERE`, time travel (shown on the table node), `LEFT SEMI` / `LEFT ANTI` joins, `LATERAL VIEW`, `GROUP BY ALL`, `SELECT * EXCEPT`, streaming tables, materialized views, pipeline expectations, `read_files` and other table functions, and maintenance commands such as `OPTIMIZE` and `VACUUM`.
+- Automatic detection of Databricks SQL, and a hint to switch to Databricks when its syntax appears under another dialect.
+
+### Fixed
+- Show the full `catalog.schema.table` name for three-part `CREATE TABLE` and `CREATE VIEW` targets. They were labelled `catalog.table`.
+- Stop describing semi and anti joins as outer joins in SQL Flow.
 
 ## [1.0.2] - 2026-11-17
 

@@ -41,6 +41,34 @@ export function getJoinVennDiagramFeature(joinType: string, isDark: boolean = tr
     const type = joinType.toUpperCase();
     const strokeColor = isDark ? '#94a3b8' : '#475569';
 
+    // Semi and anti joins return only left rows; check them before LEFT.
+    if (type.includes('SEMI')) {
+        return `
+            <svg width="24" height="16" viewBox="0 0 24 16">
+                <circle cx="8" cy="8" r="6" fill="none" stroke="${strokeColor}" stroke-width="1"/>
+                <circle cx="16" cy="8" r="6" fill="none" stroke="${strokeColor}" stroke-width="1" stroke-dasharray="2"/>
+                <path d="M12 3.5 A6 6 0 0 1 12 12.5 A6 6 0 0 1 12 3.5" fill="#0d9488" opacity="0.7"/>
+            </svg>`;
+    }
+    if (type.includes('ANTI')) {
+        return `
+            <svg width="24" height="16" viewBox="0 0 24 16">
+                <path d="M12 3.5 A6 6 0 1 0 12 12.5 A6 6 0 0 1 12 3.5" fill="#be123c" opacity="0.6"/>
+                <circle cx="8" cy="8" r="6" fill="none" stroke="${strokeColor}" stroke-width="1"/>
+                <circle cx="16" cy="8" r="6" fill="none" stroke="${strokeColor}" stroke-width="1" stroke-dasharray="2"/>
+            </svg>`;
+    }
+    if (type.includes('LATERAL VIEW')) {
+        return `
+            <svg width="24" height="16" viewBox="0 0 24 16">
+                <rect x="2" y="4" width="8" height="8" fill="none" stroke="${strokeColor}" stroke-width="1"/>
+                <rect x="14" y="2" width="8" height="4" fill="#0891b2" opacity="0.6" stroke="${strokeColor}" stroke-width="1"/>
+                <rect x="14" y="10" width="8" height="4" fill="#0891b2" opacity="0.6" stroke="${strokeColor}" stroke-width="1"/>
+                <line x1="10" y1="8" x2="14" y2="4" stroke="${strokeColor}" stroke-width="1"/>
+                <line x1="10" y1="8" x2="14" y2="12" stroke="${strokeColor}" stroke-width="1"/>
+            </svg>`;
+    }
+
     const diagrams: Record<string, string> = {
         'INNER JOIN': `
             <svg width="24" height="16" viewBox="0 0 24 16">
@@ -98,6 +126,10 @@ export function getJoinVennDiagramFeature(joinType: string, isDark: boolean = tr
 export function getJoinColorFeature(joinType: string): string {
     const type = joinType.toUpperCase();
 
+    if (type.includes('SEMI')) { return '#14b8a6'; }
+    if (type.includes('ANTI')) { return '#e11d48'; }
+    if (type.includes('LATERAL VIEW')) { return '#06b6d4'; }
+
     if (type.includes('LEFT')) { return '#3b82f6'; }
     if (type.includes('RIGHT')) { return '#f59e0b'; }
     if (type.includes('FULL')) { return '#8b5cf6'; }
@@ -109,6 +141,10 @@ export function getJoinColorFeature(joinType: string): string {
 
 export function getJoinDescriptionFeature(joinType: string): string {
     const type = joinType.toUpperCase();
+
+    if (type.includes('SEMI')) { return 'Returns left rows that have a match on the right; right columns are not returned'; }
+    if (type.includes('ANTI')) { return 'Returns left rows that have no match on the right'; }
+    if (type.includes('LATERAL VIEW')) { return 'Adds one row per element produced by the generator function'; }
 
     if (type.includes('LEFT')) { return 'Returns all rows from left table, matched rows from right'; }
     if (type.includes('RIGHT')) { return 'Returns all rows from right table, matched rows from left'; }

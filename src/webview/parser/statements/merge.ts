@@ -4,7 +4,7 @@ import { findMatchingParen, maskStringsAndComments } from '../dialects/preproces
 import { extractMergeOnCondition } from '../mergeCondition';
 import { stripSqlComments } from '../../../shared/stringUtils';
 
-const MERGE_COMPATIBILITY_DIALECTS: SqlDialect[] = ['TransactSQL', 'Oracle', 'Snowflake', 'BigQuery', 'Teradata', 'PostgreSQL'];
+const MERGE_COMPATIBILITY_DIALECTS: SqlDialect[] = ['TransactSQL', 'Oracle', 'Snowflake', 'BigQuery', 'Teradata', 'PostgreSQL', 'Databricks'];
 const IDENTIFIER_PART = '[\\p{L}\\p{N}_$]+';
 const QUOTED_IDENTIFIER = "(?:`[^`]+`|\"[^\"]+\"|\\[[^\\]]+\\]|'[^']+')";
 const IDENTIFIER = `(?:${QUOTED_IDENTIFIER}|${IDENTIFIER_PART})`;

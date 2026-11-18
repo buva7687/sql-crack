@@ -150,6 +150,16 @@ export function detectDialectSyntaxPatterns(sql: string): {
     hasTeradataRangeN: boolean;
     hasTeradataNormalize: boolean;
     hasTeradataRenameTable: boolean;
+    // Databricks
+    hasDatabricksDeltaTable: boolean;
+    hasDatabricksZorder: boolean;
+    hasDatabricksPipelineObject: boolean;
+    hasDatabricksFileSource: boolean;
+    hasDatabricksTimeTravel: boolean;
+    hasDatabricksCommand: boolean;
+    hasDatabricksReplaceWhere: boolean;
+    hasDatabricksClusterBy: boolean;
+    hasSemiOrAntiJoin: boolean;
 } {
     const maskedSql = maskStringsAndComments(sql);
     return {
@@ -189,7 +199,7 @@ export function detectDialectSyntaxPatterns(sql: string): {
         // Hive
         hasHiveLateralView: /\bLATERAL\s+VIEW\b/i.test(maskedSql),
         hasHiveDistributeBy: /\bDISTRIBUTE\s+BY\b/i.test(maskedSql),
-        hasHiveClusterBy: /\bCLUSTER\s+BY\b/i.test(maskedSql),
+        hasHiveClusterBy: /\bCLUSTER\s+BY\b(?!\s*(?:\(|AUTO\b|NONE\b))/i.test(maskedSql),
         hasHiveSortBy: /\bSORT\s+BY\b/i.test(maskedSql),
         hasHiveSerDe: /\b(SERDE|ROW\s+FORMAT)\b/i.test(maskedSql),
         // Trino
@@ -222,6 +232,17 @@ export function detectDialectSyntaxPatterns(sql: string): {
         hasTeradataRangeN: /\b(RANGE_N|CASE_N)\s*\(/i.test(maskedSql),
         hasTeradataNormalize: /\bSELECT\s+NORMALIZE\b/i.test(maskedSql),
         hasTeradataRenameTable: /\bRENAME\s+(TABLE|VIEW)\b/i.test(maskedSql),
+        hasDatabricksDeltaTable: /\bUSING\s+DELTA\b|\bCONVERT\s+TO\s+DELTA\b/i.test(maskedSql),
+        hasDatabricksZorder: /\bZORDER\s+BY\b/i.test(maskedSql),
+        hasDatabricksPipelineObject: /\bCREATE\s+(?:OR\s+REFRESH\s+)?(?:STREAMING|LIVE)\s+TABLE\b|\bCREATE\s+OR\s+REFRESH\s+MATERIALIZED\s+VIEW\b|\bAPPLY\s+CHANGES\s+INTO\b/i.test(maskedSql),
+        hasDatabricksFileSource: /\b(?:READ_FILES|READ_KAFKA|CLOUD_FILES)\s*\(|\bFILEFORMAT\s*=/i.test(maskedSql),
+        // Trino spells Iceberg time travel FOR VERSION AS OF; Delta omits FOR.
+        hasDatabricksTimeTravel: /(?<!\bFOR\s+)\b(?:VERSION|TIMESTAMP)\s+AS\s+OF\b|[\w"`]@v\d+\b/i.test(maskedSql),
+        hasDatabricksCommand: /^\s*(?:USE\s+CATALOG|(?:DESCRIBE|DESC)\s+(?:HISTORY|DETAIL)|OPTIMIZE\s+(?!TABLE\b)[\w"`]|VACUUM\s+\S+\s+(?:RETAIN|DRY\s+RUN)\b|RESTORE\s+TABLE)/im.test(maskedSql),
+        hasDatabricksReplaceWhere: /\bINSERT\s+INTO\s+\S+\s+REPLACE\s+(?:WHERE|USING)\b/i.test(maskedSql),
+        // Liquid clustering always takes a parenthesized list, AUTO or NONE.
+        hasDatabricksClusterBy: /\bCLUSTER\s+BY\s*(?:\(|AUTO\b|NONE\b)/i.test(maskedSql),
+        hasSemiOrAntiJoin: /\bLEFT\s+(?:SEMI|ANTI)\s+JOIN\b/i.test(maskedSql),
     };
 }
 
@@ -334,6 +355,19 @@ export function detectDialect(sql: string): DialectDetectionResult {
     if (syntax.hasTeradataRangeN) { addScore('Teradata', 2); }
     if (syntax.hasTeradataNormalize) { addScore('Teradata', 2); }
     if (syntax.hasTeradataRenameTable) { addScore('Teradata', 2); }
+
+    // Databricks (Delta Lake, pipelines, Unity Catalog commands)
+    if (syntax.hasDatabricksDeltaTable) { addScore('Databricks', 3); }
+    if (syntax.hasDatabricksZorder) { addScore('Databricks', 3); }
+    if (syntax.hasDatabricksPipelineObject) { addScore('Databricks', 3); }
+    if (syntax.hasDatabricksFileSource) { addScore('Databricks', 3); }
+    if (syntax.hasDatabricksCommand) { addScore('Databricks', 3); }
+    if (syntax.hasDatabricksReplaceWhere) { addScore('Databricks', 3); }
+    if (syntax.hasDatabricksTimeTravel) { addScore('Databricks', 2); }
+    if (syntax.hasDatabricksClusterBy) { addScore('Databricks', 2); }
+    // Shared with Hive: weak evidence only.
+    if (syntax.hasHiveLateralView) { addScore('Databricks'); }
+    if (syntax.hasSemiOrAntiJoin) { addScore('Databricks'); }
     // QUALIFY is shared with Snowflake/BigQuery — low-confidence for Teradata
     if (syntax.hasQualify) { addScore('Teradata'); }
 

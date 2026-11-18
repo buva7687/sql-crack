@@ -6,6 +6,8 @@ import {
     rankDialectScores
 } from './parser/dialects/detection';
 import { regexFallbackParse } from './parser/dialects/fallback';
+import { annotateDatabricksNodes, collectDatabricksAnnotations, restoreDatabricksAst, rewriteDatabricksSyntax } from './parser/dialects/databricks';
+import { getParserGrammar } from '../shared/dialect';
 import {
     collapseSnowflakePaths,
     hasOracleHints,
@@ -1079,16 +1081,18 @@ function applyParserCompatibilityPreprocessing(
 ): string {
     let transformedSql = sql;
 
-    const databricksSql = preprocessDatabricksSyntax(transformedSql, dialect);
-    if (databricksSql !== null) {
-        transformedSql = databricksSql;
-        pushHintOnce(context, {
-            type: 'info',
-            message: 'Normalized Databricks backtick identifiers for parser compatibility',
-            suggestion: 'The original SQL and case-insensitive identifier matching are preserved.',
-            category: 'best-practice',
-            severity: 'low',
-        });
+    if (dialect === 'Databricks') {
+        const databricks = rewriteDatabricksSyntax(transformedSql);
+        transformedSql = databricks.sql;
+        if (databricks.features.length > 0) {
+            pushHintOnce(context, {
+                type: 'info',
+                message: `Rewrote Databricks syntax for parser compatibility: ${databricks.features.join(', ')}`,
+                suggestion: 'Tables, joins and write targets are preserved. Storage options, sampling and time travel are not part of the graph; time travel is listed on the table node.',
+                category: 'best-practice',
+                severity: 'low',
+            });
+        }
     }
 
     const { rewritten: jinjaRewrittenSql, hadJinja } = preprocessJinjaTemplates(transformedSql);
@@ -1372,10 +1376,7 @@ function parseSqlForDialect(sql: string, dialect: SqlDialect, options: ParseOpti
 
         const parseWithDialect = (targetDialect: SqlDialect, sqlText: string = sql): any => {
             // Unsupported dialects use an existing grammar with their own identifier semantics.
-            const parserDialect = targetDialect === 'Oracle' ? 'PostgreSQL'
-                : targetDialect === 'Teradata' ? 'MySQL'
-                : targetDialect === 'Databricks' ? 'Snowflake'
-                : targetDialect;
+            const parserDialect = getParserGrammar(targetDialect);
             try {
                 return parser.astify(sqlText, { database: parserDialect });
             } catch (parseError) {
@@ -1461,10 +1462,13 @@ function parseSqlForDialect(sql: string, dialect: SqlDialect, options: ParseOpti
             });
         }
         const statements = (Array.isArray(ast) ? ast : [ast]).filter(Boolean);
+        const databricksAnnotations = effectiveDialect === 'Databricks' ? collectDatabricksAnnotations(originalSql) : null;
+        if (databricksAnnotations) { restoreDatabricksAst(statements, databricksAnnotations); }
 
         for (const stmt of statements) {
             processStatement(context, stmt, nodes, edges);
         }
+        if (databricksAnnotations) { annotateDatabricksNodes(nodes, databricksAnnotations); }
 
         // Calculate complexity
         calculateComplexity(context);

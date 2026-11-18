@@ -1,6 +1,7 @@
 import type { SqlDialect as WebviewSqlDialect } from '../webview/types';
 import { maskStringsAndComments, preprocessForParsing } from '../webview/parser/dialects/preprocessing';
 import type { Parser } from 'node-sql-parser';
+import { blankDatabricksUtilityStatements } from '../webview/parser/dialects/databricks';
 
 export type SqlDialect = WebviewSqlDialect;
 
@@ -10,7 +11,8 @@ export type SqlDialect = WebviewSqlDialect;
  */
 export function preprocessSqlForWorkspaceParsing(sql: string, dialect: SqlDialect): { sql: string; hadJinja: boolean } {
     // Lineage depends on each CTE's original lexical scope.
-    return preprocessForParsing(sql, dialect, { hoistNestedCtes: false });
+    const source = dialect === 'Databricks' ? blankDatabricksUtilityStatements(sql) : sql;
+    return preprocessForParsing(source, dialect, { hoistNestedCtes: false });
 }
 
 /** Parse compound view bodies separately when the parser's CREATE VIEW grammar rejects them. */
