@@ -88,7 +88,7 @@ export function escapeForInlineScriptValue(value: unknown): string {
  * `'\'` is a complete one-character literal.
  */
 const BACKSLASH_ESCAPE_DIALECTS: ReadonlySet<string> = new Set([
-    'MySQL', 'MariaDB', 'BigQuery', 'Snowflake', 'Hive', 'Redshift',
+    'MySQL', 'MariaDB', 'BigQuery', 'Snowflake', 'Hive', 'Redshift', 'Databricks',
 ]);
 
 /** Whether `\` escapes the next character inside quoted strings in `dialect`. */

@@ -7,6 +7,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+- Initial Databricks dialect selection with Spark aliases, core query parsing, three-part relation identities and backtick CTE support in SQL Flow and Workspace extraction. Delta and pipeline syntax remain in development.
+
 ## [1.0.2] - 2026-11-17
 
 ### Fixed

@@ -6,7 +6,7 @@
  */
 const KNOWN_DIALECTS = [
     'MySQL', 'PostgreSQL', 'TransactSQL', 'MariaDB', 'SQLite', 'Snowflake', 'BigQuery',
-    'Hive', 'Redshift', 'Athena', 'Trino', 'Oracle', 'Teradata'
+    'Hive', 'Redshift', 'Athena', 'Trino', 'Oracle', 'Teradata', 'Databricks'
 ] as const;
 
 const DIALECT_ALIASES: Record<string, string> = {
@@ -19,6 +19,10 @@ const DIALECT_ALIASES: Record<string, string> = {
     'plsql': 'Oracle',
     'postgres': 'PostgreSQL',
     'presto': 'Trino',
+    'spark': 'Databricks',
+    'sparksql': 'Databricks',
+    'spark sql': 'Databricks',
+    'delta': 'Databricks',
 };
 
 const DIALECTS_BY_LOWERCASE = new Map<string, string>(

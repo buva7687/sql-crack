@@ -286,6 +286,7 @@ export class SchemaExtractor {
             'MariaDB': 'mariadb',
             'SQLite': 'sqlite',
             'Snowflake': 'snowflake',
+            'Databricks': 'snowflake',
             'BigQuery': 'bigquery',
             'Hive': 'hive',
             'Redshift': 'redshift',

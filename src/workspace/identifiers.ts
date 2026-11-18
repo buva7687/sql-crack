@@ -27,7 +27,7 @@ export function getIdentifierSemantics(dialect: string): Pick<
         // a path but do not change its case identity, so preserve both forms.
         return { identifierCaseFolding: 'preserve', quotedIdentifiersCaseSensitive: false };
     }
-    if (['TransactSQL', 'MySQL', 'MariaDB', 'SQLite', 'Hive', 'Athena', 'Trino', 'Teradata'].includes(dialect)) {
+    if (['TransactSQL', 'MySQL', 'MariaDB', 'SQLite', 'Hive', 'Databricks', 'Athena', 'Trino', 'Teradata'].includes(dialect)) {
         return { identifierCaseFolding: 'lower', quotedIdentifiersCaseSensitive: false };
     }
     return { identifierCaseFolding: 'lower', quotedIdentifiersCaseSensitive: true };

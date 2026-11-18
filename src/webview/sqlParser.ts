@@ -21,6 +21,7 @@ import {
     normalizeSelectIntoTargets,
     rewriteUnsupportedPostgresWindowFunctionsForCompatibility,
     preprocessSnowflakeSyntax,
+    preprocessDatabricksSyntax,
     preprocessTeradataSyntax,
     rewriteGroupingSets,
     maskStringsAndComments,
@@ -129,6 +130,7 @@ export type {
 export { getNodeColor };
 export { DEFAULT_VALIDATION_LIMITS, splitSqlStatements, validateSql };
 export { detectDialect, hoistNestedCtes, preprocessHashTempTableIdentifiers, preprocessRedshiftSyntax, preprocessRedshiftTypes, preprocessPostgresSyntax, preprocessTransactSqlSyntax, preprocessOracleSyntax, preprocessSnowflakeSyntax, preprocessTeradataSyntax, preprocessForParsing, rewriteGroupingSets, collapseSnowflakePaths, stripFilterClauses };
+export { preprocessDatabricksSyntax };
 export type { DialectDetectionResult };
 
 // Track table usage
@@ -197,6 +199,7 @@ const DIALECT_DIRECTIVE_MATCHERS: Array<{ pattern: RegExp; dialect: SqlDialect }
     { pattern: /\bmysql\b/i, dialect: 'MySQL' },
     { pattern: /\bsqlite\b/i, dialect: 'SQLite' },
     { pattern: /\bhive\b/i, dialect: 'Hive' },
+    { pattern: /\bdatabricks\b|\bspark(?:\s*sql)?\b|\bdbx\b/i, dialect: 'Databricks' },
     { pattern: /\bathena\b/i, dialect: 'Athena' },
     { pattern: /\btrino\b/i, dialect: 'Trino' },
     { pattern: /\boracle\b/i, dialect: 'Oracle' },
@@ -1076,6 +1079,18 @@ function applyParserCompatibilityPreprocessing(
 ): string {
     let transformedSql = sql;
 
+    const databricksSql = preprocessDatabricksSyntax(transformedSql, dialect);
+    if (databricksSql !== null) {
+        transformedSql = databricksSql;
+        pushHintOnce(context, {
+            type: 'info',
+            message: 'Normalized Databricks backtick identifiers for parser compatibility',
+            suggestion: 'The original SQL and case-insensitive identifier matching are preserved.',
+            category: 'best-practice',
+            severity: 'low',
+        });
+    }
+
     const { rewritten: jinjaRewrittenSql, hadJinja } = preprocessJinjaTemplates(transformedSql);
     if (hadJinja) {
         transformedSql = jinjaRewrittenSql;
@@ -1356,9 +1371,10 @@ function parseSqlForDialect(sql: string, dialect: SqlDialect, options: ParseOpti
         let effectiveDialect = dialect;
 
         const parseWithDialect = (targetDialect: SqlDialect, sqlText: string = sql): any => {
-            // Oracle and Teradata are not supported by node-sql-parser; use proxy dialects
+            // Unsupported dialects use an existing grammar with their own identifier semantics.
             const parserDialect = targetDialect === 'Oracle' ? 'PostgreSQL'
                 : targetDialect === 'Teradata' ? 'MySQL'
+                : targetDialect === 'Databricks' ? 'Snowflake'
                 : targetDialect;
             try {
                 return parser.astify(sqlText, { database: parserDialect });

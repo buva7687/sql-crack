@@ -103,7 +103,7 @@ export function detectDialectSpecificSyntax(context: ParserContext, sql: string,
     const hasMysqlBackticks = syntax.hasMysqlBackticks;
     const hasMysqlGroupByRollup = syntax.hasMysqlGroupByRollup;
     const hasMysqlDual = syntax.hasMysqlDual;
-    if ((hasMysqlBackticks || hasMysqlGroupByRollup || hasMysqlDual)
+    if (((hasMysqlBackticks && currentDialect !== 'Databricks') || hasMysqlGroupByRollup || hasMysqlDual)
         && currentDialect !== 'MySQL' && currentDialect !== 'MariaDB') {
         context.hints.push({
             type: 'info',
