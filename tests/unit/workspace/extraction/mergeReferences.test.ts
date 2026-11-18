@@ -1,6 +1,7 @@
 import { ReferenceExtractor } from '../../../../src/workspace/extraction/referenceExtractor';
 import { buildMergeSourceQuery, splitMergeStatement } from '../../../../src/workspace/extraction/mergeStatement';
 import type { SqlDialect } from '../../../../src/webview/types';
+import { getQualifiedKey } from '../../../../src/workspace/identifiers';
 
 const DIALECTS: SqlDialect[] = ['Snowflake', 'TransactSQL', 'Oracle', 'BigQuery', 'PostgreSQL', 'Databricks', 'MySQL'];
 
@@ -14,6 +15,83 @@ function summarize(sql: string, dialect: SqlDialect) {
 }
 
 describe('Workspace MERGE references', () => {
+    it('preserves the identity of a quoted named source', () => {
+        const { warnings, references } = summarize(
+            'MERGE INTO tgt USING "lowercase" s ON tgt.id = s.id WHEN MATCHED THEN DELETE;',
+            'Snowflake'
+        );
+        expect(warnings).toEqual([]);
+        const source = references.find(ref => ref.tableName === 'lowercase')!;
+        expect(source.nameQuoted).toBe(true);
+        expect(getQualifiedKey(source.tableName, source.schema, source)).toBe('lowercase');
+    });
+
+    it('keeps a CTE table separate from a same-named source in another schema', () => {
+        const { warnings, references } = summarize(`WITH x AS (
+ SELECT * FROM a.src
+)
+MERGE INTO tgt t
+USING b.src s
+ON t.id = s.id
+WHEN MATCHED THEN DELETE;`, 'Snowflake');
+        expect(warnings).toEqual([]);
+        expect(references.filter(ref => ref.tableName === 'src')).toEqual([
+            expect.objectContaining({ schema: 'a', context: 'FROM', lineNumber: 2 }),
+            expect.objectContaining({ schema: 'b', context: 'MERGE USING', lineNumber: 5 }),
+        ]);
+    });
+
+    it.each(['Snowflake', 'PostgreSQL'] as SqlDialect[])('preserves quoted catalog, schema and table names in %s', dialect => {
+        const { warnings, references } = summarize(
+            'MERGE INTO tgt USING "Main" /* catalog */ . "Sales" . "Orders" s ON tgt.id = s.id WHEN MATCHED THEN DELETE;',
+            dialect
+        );
+        expect(warnings).toEqual([]);
+        const source = references.find(ref => ref.tableName === 'Orders')!;
+        expect(source).toMatchObject({ catalog: 'Main', schema: 'Sales', nameQuoted: true, schemaQuoted: true, catalogQuoted: true });
+        expect(getQualifiedKey(source.tableName, source.schema, source)).toBe('Main.Sales.Orders');
+    });
+
+    it.each([
+        ['Snowflake', '"raw.orders"', 'raw.orders'],
+        ['PostgreSQL', '"raw orders"', 'raw orders'],
+        ['MySQL', '`raw orders`', 'raw orders'],
+        ['TransactSQL', '[raw orders]', 'raw orders'],
+    ] as const)('handles delimited source names in %s: %s', (dialect, identifier, tableName) => {
+        const { warnings, references } = summarize(
+            `MERGE INTO tgt\nUSING /* source */ ${identifier} s\nON tgt.id = s.id WHEN MATCHED THEN DELETE;`,
+            dialect
+        );
+        expect(warnings).toEqual([]);
+        expect(references.find(ref => ref.tableName === tableName)).toMatchObject({
+            schema: undefined, nameQuoted: true, schemaQuoted: false, catalogQuoted: false, context: 'MERGE USING', lineNumber: 2,
+        });
+    });
+
+    it('resolves a quoted source CTE before adding physical references', () => {
+        const { warnings, refs, references } = summarize(
+            'WITH "recent" AS (SELECT id FROM raw_tbl) MERGE INTO tgt USING "recent" s ON tgt.id = s.id WHEN MATCHED THEN DELETE;',
+            'Snowflake'
+        );
+        expect(warnings).toEqual([]);
+        expect(refs).toEqual(['merge:tgt', 'select:raw_tbl']);
+        expect(references.find(ref => ref.tableName === 'raw_tbl')?.context).toBe('FROM');
+    });
+
+    it('keeps each occurrence when a CTE, the source and a WHEN subquery read the same table', () => {
+        const { warnings, references } = summarize(`WITH x AS (
+ SELECT id FROM src
+)
+MERGE INTO tgt t
+USING src s
+ON t.id = s.id
+WHEN MATCHED AND EXISTS (SELECT id FROM src WHERE id = s.id) THEN DELETE;`, 'Snowflake');
+        expect(warnings).toEqual([]);
+        expect(references.filter(ref => ref.tableName === 'src').map(ref => [ref.context, ref.lineNumber])).toEqual([
+            ['FROM', 2], ['MERGE USING', 5], ['FROM', 7],
+        ]);
+    });
+
     it.each(DIALECTS)('reads a named source without a fallback warning in %s', dialect => {
         const { warnings, refs, references } = summarize(
             'MERGE INTO tgt t USING src s ON t.id = s.id WHEN MATCHED THEN UPDATE SET v = s.v WHEN NOT MATCHED THEN INSERT (id, v) VALUES (s.id, s.v);',

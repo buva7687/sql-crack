@@ -12,6 +12,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Automatic detection of Databricks SQL, and a hint to switch to Databricks when its syntax appears under another dialect.
 
 ### Fixed
+- Preserve quoted MERGE source identities and navigate to the correct USING relation when CTEs read same-named tables.
 - Workspace: read MERGE sources with the full parser instead of the backup parser, so MERGE statements no longer count as "fallback-parsed". Tables read in a MERGE's leading CTEs, its USING subquery and its WHEN-clause subqueries are now found, and a CTE used as the USING source is no longer listed as a table.
 - Stop listing CTE names under "Tables Used" and in the table count, in every dialect. A CTE referenced more than once no longer raises a "Table is accessed N times" hint suggesting a CTE.
 - Preserve identifiers named `variant` and comparison expressions when rewriting Databricks complex types.

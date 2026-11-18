@@ -95,6 +95,8 @@ export class ReferenceExtractor {
     private statementAliasMaps = new WeakMap<object, Map<string, string>>();
     /** Includes CTE references omitted from the physical dependency list. */
     private queryRelationKeys = new WeakMap<object, string>();
+    /** Original USING metadata for exact source nodes in synthetic MERGE SELECTs. */
+    private mergeSourceLocations = new WeakMap<object, TableReferenceLocation>();
 
     constructor(options: Partial<ExtractionOptions> = {}) {
         this.parser = new Parser();
@@ -212,6 +214,7 @@ export class ReferenceExtractor {
     ): { references: TableReference[]; warnings: string[]; queries: QueryAnalysis[] } {
         this._activeDialect = dialect;
         this.queryRelationKeys = new WeakMap();
+        this.mergeSourceLocations = new WeakMap();
         this.tableLineLookup = null;
         this.locationSearchSource = null;
         const references: TableReference[] = [];
@@ -1392,8 +1395,9 @@ export class ReferenceExtractor {
                     : refType === 'delete'
                         ? 'DELETE FROM'
                         : 'FROM';
+        const mergeSourceLocation = this.mergeSourceLocations.get(item);
         const needsSourceMetadata = Boolean(schema || catalog || this.hasQuotedSourceIdentifiers);
-        const location = needsSourceMetadata
+        const location = mergeSourceLocation ?? (needsSourceMetadata
             ? this.findTableReferenceLocation(
                 sql,
                 tableName,
@@ -1402,7 +1406,7 @@ export class ReferenceExtractor {
                 statementIndex,
                 catalog
             )
-            : null;
+            : null);
 
         const reference: TableReference = {
             tableName,
@@ -1414,10 +1418,10 @@ export class ReferenceExtractor {
             catalogQuoted: location?.catalogQuoted ?? false,
             referenceType: refType,
             filePath,
-            lineNumber: this.findTableLine(
+            lineNumber: mergeSourceLocation?.lineNumber ?? this.findTableLine(
                 sql, tableName, statementIndex, refType, schema, catalog, location?.lineNumber
             ),
-            context,
+            context: mergeSourceLocation ? 'MERGE USING' : context,
             statementIndex
         };
         this.queryRelationKeys.set(item, getQualifiedKey(reference.tableName, reference.schema, {
@@ -2043,22 +2047,32 @@ export class ReferenceExtractor {
         try {
             const ast = parseWorkspaceStatement(this.parser, buildMergeSourceQuery(statementSql, parts), dbDialect);
             const statements = (Array.isArray(ast) ? ast : [ast]).filter(Boolean) as AstStatement[];
+            if (!parts.sourceIsQuery) {
+                // Read at the known source offset; quoted names may contain spaces or dots.
+                const sourceStart = start + parts.sourceStart;
+                const sourceSql = this.locationSearchSql.slice(sourceStart, start + parts.sourceEnd);
+                const identifier = REFERENCE_SQL_IDENTIFIER_PATTERN;
+                const match = new RegExp(`^(${identifier})(?:\\s*\\.\\s*(${identifier}))?(?:\\s*\\.\\s*(${identifier}))?`).exec(sourceSql);
+                if (match) {
+                    const location: TableReferenceLocation = {
+                        charIndex: sourceStart,
+                        lineNumber: this.getLineNumberAtIndex(sql, sourceStart),
+                        nameQuoted: this.isQuotedIdentifier(match[3] || match[2] || match[1]),
+                        schemaQuoted: this.isQuotedIdentifier(match[3] ? match[2] : match[2] ? match[1] : undefined),
+                        catalogQuoted: this.isQuotedIdentifier(match[3] ? match[1] : undefined),
+                    };
+                    for (const stmt of statements) {
+                        const source = Array.isArray(stmt.from) ? stmt.from[0] : stmt.from;
+                        if (source) { this.mergeSourceLocations.set(source, location); }
+                    }
+                }
+            }
             for (const stmt of statements) {
                 this.extractFromStatement(stmt, filePath, sql, references, this.createAliasMap(), 0, statementIndex);
             }
         } catch {
             references.length = referenceStart;
             return false;
-        }
-        if (!parts.sourceIsQuery) {
-            // A named source keeps its MERGE USING context and the USING line.
-            const rawName = statementSql.slice(parts.sourceStart, parts.sourceEnd).trim().split(/\s+/)[0]?.split('.').pop();
-            const source = references.slice(referenceStart).find(reference =>
-                reference.referenceType === 'select' && this.identifierMatches(rawName, reference.tableName));
-            if (source) {
-                source.context = 'MERGE USING';
-                source.lineNumber = this.getLineNumberAtIndex(sql, start + parts.sourceStart);
-            }
         }
         return true;
     }
