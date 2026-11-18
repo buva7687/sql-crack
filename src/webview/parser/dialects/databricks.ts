@@ -8,6 +8,8 @@
 // them. The original SQL is always what the user sees.
 
 import type { SqlDialect } from '../../types';
+import { getQueryScopeOffsets, visitQueryScopes } from '../../../shared';
+import { getAstString, getFromItemIdentity, getTableName } from '../extractors';
 
 interface Rewrite {
     start: number;
@@ -17,12 +19,12 @@ interface Rewrite {
 
 /** What a rewrite removed, so the parsed graph can be corrected afterwards. */
 export interface DatabricksAnnotations {
-    /** `LEFT SEMI JOIN`, `LEFT ANTI JOIN`, keyed by relation and alias. */
-    joins: Array<{ key: string; joinType: string }>;
+    /** Join types restored by SELECT scope and join position. */
+    joins: Array<{ key: string; joinType: string; scope: number; index: number }>;
     /** `VERSION AS OF 12`, `@v12`, keyed by relation and alias. */
-    timeTravel: Array<{ key: string; detail: string }>;
+    timeTravel: Array<{ key: string; detail: string; scope: number }>;
     /** `LATERAL VIEW fn(...) alias AS col, ...` column names, keyed by lower-case alias. */
-    lateralColumns: Array<{ alias: string; columns: string[] }>;
+    lateralColumns: Array<{ alias: string; columns: string[]; scope: number }>;
     /** Column types the proxy grammar cannot parse, keyed by lower-case column name. */
     columnTypes: Map<string, string>;
     /** Databricks object kinds rewritten to a plain table or view. */
@@ -158,9 +160,17 @@ function scanTimeTravelValue(masked: string, start: number): number {
     return extra ? end + extra[0].length : end;
 }
 
-function relationKey(name: string, alias?: string): string {
-    const parts = name.split('.').map(part => part.trim().replace(/^[`"]|[`"]$/g, ''));
-    return `${parts[parts.length - 1].toLowerCase()}|${(alias ?? '').replace(/^[`"]|[`"]$/g, '').toLowerCase()}`;
+function relationKey(name: string | readonly string[], alias?: string): string {
+    const quoted = typeof name === 'string';
+    const parts = quoted
+        ? name.match(/`(?:``|[^`])*`|"(?:""|[^"])*"|[A-Za-z_][\w$]*/g) ?? []
+        : name;
+    const normalize = (part: string): string => {
+        if (!quoted) { return part.toLowerCase(); }
+        const trimmed = part.trim();
+        return trimmed.replace(/^([`"])([\s\S]*)\1$/, '$2').replace(/``/g, '`').replace(/""/g, '"').toLowerCase();
+    };
+    return JSON.stringify([parts.map(normalize), normalize(alias ?? '')]);
 }
 
 /** Read `[AS] alias` after a relation, ignoring clause keywords. */
@@ -263,20 +273,22 @@ function perStatement(step: Step): Step {
     };
 }
 
+// Normalize delimited identifiers before structural CTE rewrites.
+const identifierStep: Step = (sql, masked) => {
+    const rewrites: Rewrite[] = [];
+    for (let i = 0; i < masked.length; i++) {
+        if (masked[i] !== '`') { continue; }
+        const close = masked.indexOf('`', i + 1);
+        if (close < 0) { break; }
+        const identifier = sql.slice(i + 1, close).replace(/``/g, '`').replace(/"/g, '""');
+        rewrites.push({ start: i, end: close + 1, text: `"${identifier}"` });
+        i = close;
+    }
+    return rewrites;
+};
+
 const steps: Step[] = [
-    // `name` → "name": the proxy grammar reads double-quoted identifiers.
-    (sql, masked) => {
-        const rewrites: Rewrite[] = [];
-        for (let i = 0; i < masked.length; i++) {
-            if (masked[i] !== '`') { continue; }
-            const close = masked.indexOf('`', i + 1);
-            if (close < 0) { break; }
-            const identifier = sql.slice(i + 1, close).replace(/``/g, '`').replace(/"/g, '""');
-            rewrites.push({ start: i, end: close + 1, text: `"${identifier}"` });
-            i = close;
-        }
-        return rewrites;
-    },
+    identifierStep,
     // ${var} and IDENTIFIER(:name) become quoted identifiers so they stay visible.
     (sql, masked, features) => {
         const rewrites: Rewrite[] = [];
@@ -411,19 +423,34 @@ const steps: Step[] = [
     // Complex column and cast types, and identity or generated columns.
     (_sql, masked, features) => {
         const rewrites: Rewrite[] = [];
-        for (let i = 0; i < masked.length; i++) {
-            COMPLEX_TYPE.lastIndex = i;
-            if (!/[AMSams]/.test(masked[i]) || (i > 0 && /[\w$"]/.test(masked[i - 1]))) { continue; }
-            const match = COMPLEX_TYPE.exec(masked);
-            if (!match) { continue; }
-            const end = scanComplexType(masked, i);
-            if (end < 0) { continue; }
-            rewrites.push({ start: i, end, text: 'JSON' });
+        const rewriteTypeAt = (start: number): void => {
+            COMPLEX_TYPE.lastIndex = start;
+            const complex = COMPLEX_TYPE.exec(masked);
+            const variant = /^VARIANT\b/i.test(masked.slice(start));
+            if (!complex && !variant) { return; }
+            const end = complex ? scanComplexType(masked, start) : start + 7;
+            if (end < 0) { return; }
+            rewrites.push({ start, end, text: 'JSON' });
             features.add('complex types');
-            i = end - 1;
+        };
+        const create = new RegExp(String.raw`\bCREATE\s+(?:OR\s+(?:REPLACE|REFRESH)\s+)?(?:(?:GLOBAL\s+)?TEMP(?:ORARY)?\s+|EXTERNAL\s+|STREAMING\s+|LIVE\s+)?TABLE\s+(?:IF\s+NOT\s+EXISTS\s+)?${QUALIFIED}\s*\(`, 'gi');
+        for (const match of masked.matchAll(create)) {
+            const open = match.index + match[0].length - 1;
+            const close = matchParen(masked, open);
+            if (close < 0) { continue; }
+            const columns = new RegExp(String.raw`(?:^|,)\s*${PART}\s+(VARIANT\b|(?:ARRAY|MAP|STRUCT)\s*<)`, 'gi');
+            for (const column of masked.slice(open + 1, close).matchAll(columns)) {
+                rewriteTypeAt(open + 1 + column.index + column[0].length - column[1].length);
+            }
         }
-        for (const match of masked.matchAll(/\bVARIANT\b/gi)) {
-            rewrites.push({ start: match.index, end: match.index + 7, text: 'JSON' });
+        for (const match of masked.matchAll(/\b(?:TRY_)?CAST\s*\(/gi)) {
+            const open = match.index + match[0].length - 1;
+            const close = matchParen(masked, open);
+            const as = findTopLevel(masked, open + 1, /AS\b/iy);
+            if (as >= 0 && as < close) { rewriteTypeAt(skipSpace(masked, as + 2)); }
+        }
+        for (const match of masked.matchAll(/::\s*/g)) {
+            rewriteTypeAt(match.index + match[0].length);
         }
         for (const match of masked.matchAll(/\s+GENERATED\s+(?:ALWAYS|BY\s+DEFAULT)\s+AS\s*(?:IDENTITY\b\s*)?/gi)) {
             let end = match.index + match[0].length;
@@ -563,6 +590,11 @@ const steps: Step[] = [
     }),
 ];
 
+/** Normalize identifiers while retaining clauses needed by source annotations. */
+export function normalizeDatabricksIdentifiers(sql: string): string {
+    return applyRewrites(sql, identifierStep(sql, maskDatabricksSql(sql), new Set()));
+}
+
 /** Rewrite Databricks syntax for the Snowflake proxy grammar. */
 export function rewriteDatabricksSyntax(sql: string): DatabricksRewriteResult {
     const features = new Set<string>();
@@ -634,21 +666,32 @@ export function collectDatabricksColumnTypes(sql: string): Array<Map<string, str
 /** Collect what the rewrites remove, from the original SQL. */
 export function collectDatabricksAnnotations(sql: string): DatabricksAnnotations {
     const masked = maskDatabricksSql(sql);
+    const scopes = getQueryScopeOffsets(masked);
+    const joinIndices = new Map<number, number>();
+    const joinsPerScope = new Map<number, number>();
+    for (const token of masked.matchAll(/\bJOIN\b|\bLATERAL\s+VIEW\b/gi)) {
+        const scope = scopes[token.index];
+        const index = joinsPerScope.get(scope) ?? 0;
+        joinIndices.set(token.index, index);
+        joinsPerScope.set(scope, index + 1);
+    }
     const annotations: DatabricksAnnotations = { joins: [], timeTravel: [], lateralColumns: [], columnTypes: new Map() };
 
-    const join = new RegExp(String.raw`\b((?:LEFT\s+)?(?:SEMI|ANTI))\s+JOIN\s+(${QUALIFIED})`, 'gi');
+    const join = new RegExp(String.raw`\b((?:LEFT\s+)?(?:SEMI|ANTI))\s+JOIN\s+(?:(${QUALIFIED})|(?=\())`, 'gi');
     for (const match of masked.matchAll(join)) {
-        const nameStart = match.index + match[0].length - match[2].length;
-        const name = sql.slice(nameStart, nameStart + match[2].length);
+        const nameStart = match.index + match[0].length - (match[2]?.length ?? 0);
+        const name = sql.slice(nameStart, nameStart + (match[2]?.length ?? 0));
         const { alias } = readAlias(sql, masked, match.index + match[0].length);
         const kind = match[1].toUpperCase().replace(/\s+/g, ' ');
-        annotations.joins.push({ key: relationKey(name, alias), joinType: `${kind.startsWith('LEFT') ? kind : `LEFT ${kind}`} JOIN` });
+        const index = joinIndices.get(match.index + match[0].search(/\bJOIN\b/i))!;
+        annotations.joins.push({ key: relationKey(name, alias), joinType: `${kind.startsWith('LEFT') ? kind : `LEFT ${kind}`} JOIN`, scope: scopes[match.index], index });
     }
 
     for (const view of findLateralViews(sql, masked)) {
-        annotations.joins.push({ key: relationKey(view.functionName, view.alias), joinType: view.outer ? 'LATERAL VIEW OUTER' : 'LATERAL VIEW' });
+        const scope = scopes[view.start];
+        annotations.joins.push({ key: relationKey(view.functionName, view.alias), joinType: view.outer ? 'LATERAL VIEW OUTER' : 'LATERAL VIEW', scope, index: joinIndices.get(view.start)! });
         if (view.alias && view.columns.length) {
-            annotations.lateralColumns.push({ alias: view.alias.replace(/^[`"]|[`"]$/g, '').toLowerCase(), columns: view.columns });
+            annotations.lateralColumns.push({ alias: view.alias.replace(/^[`"]|[`"]$/g, '').toLowerCase(), columns: view.columns, scope });
         }
     }
 
@@ -669,7 +712,7 @@ export function collectDatabricksAnnotations(sql: string): DatabricksAnnotations
             detail = /VERSION/i.test(match[3]) ? `Version ${value}` : `Timestamp ${value}`;
         }
         const { alias } = readAlias(sql, masked, afterValue);
-        annotations.timeTravel.push({ key: relationKey(name, alias), detail: `Time travel: ${detail}` });
+        annotations.timeTravel.push({ key: relationKey(name, alias), detail: `Time travel: ${detail}`, scope: scopes[match.index] });
     }
 
     const created = readCreateStatement(sql, masked);
@@ -678,36 +721,37 @@ export function collectDatabricksAnnotations(sql: string): DatabricksAnnotations
     return annotations;
 }
 
-function fromItemKey(item: any): string | null {
-    const functionName = item?.expr?.type === 'function'
-        ? item.expr.name?.name?.map((part: any) => part?.value).filter(Boolean).join('.')
-        : undefined;
-    const table = typeof item?.table === 'string' ? item.table : item?.table?.value ?? functionName;
-    if (typeof table !== 'string' || !table) { return null; }
-    const alias = typeof item.as === 'string' ? item.as : item.as?.value;
-    return relationKey(table, alias ?? undefined);
-}
-
 /**
  * Restore what the proxy grammar could not represent: semi and anti join
  * types, and complex column types rewritten to JSON.
  */
 export function restoreDatabricksAst(ast: unknown, annotations: DatabricksAnnotations): void {
-    if (!annotations.joins.length && !annotations.columnTypes.size) { return; }
-    const pendingJoins = [...annotations.joins];
+    if (!annotations.joins.length && !annotations.timeTravel.length && !annotations.lateralColumns.length && !annotations.columnTypes.size) { return; }
+    visitQueryScopes(ast, (statement, scope) => {
+        let index = 0;
+        for (const item of statement.from ?? []) {
+            if (typeof item.join === 'string') {
+                const joinIndex = index++;
+                const join = annotations.joins.find(entry => entry.scope === scope && entry.index === joinIndex);
+                if (join) { item.join = join.joinType; }
+            }
+            const identity = getFromItemIdentity(item);
+            const key = relationKey([...identity.qualifiers, getTableName(item)], identity.alias);
+            const travel = annotations.timeTravel.find(entry => entry.key === key && entry.scope === scope);
+            const alias = (getAstString(item.as) ?? '').toLowerCase();
+            const lateral = annotations.lateralColumns.find(entry => entry.alias === alias && entry.scope === scope);
+            const details: string[] = [];
+            if (travel) { details.push(travel.detail); }
+            if (lateral) { details.push(`Columns: ${lateral.columns.join(', ')}`); }
+            if (details.length) { item.databricksDetails = details; }
+        }
+    });
+    if (!annotations.columnTypes.size) { return; }
     const seen = new Set<unknown>();
     const visit = (value: any): void => {
         if (!value || typeof value !== 'object' || seen.has(value)) { return; }
         seen.add(value);
         if (Array.isArray(value)) { value.forEach(visit); return; }
-        if (typeof value.join === 'string' && pendingJoins.length) {
-            const key = fromItemKey(value);
-            const index = key === null ? -1 : pendingJoins.findIndex(join => join.key === key);
-            if (index >= 0) {
-                value.join = pendingJoins[index].joinType;
-                pendingJoins.splice(index, 1);
-            }
-        }
         if (value.resource === 'column' && value.definition?.dataType === 'JSON') {
             const column = value.column?.column ?? value.column;
             const name = typeof column === 'string' ? column : column?.expr?.value ?? column?.value;
@@ -721,31 +765,14 @@ export function restoreDatabricksAst(ast: unknown, annotations: DatabricksAnnota
     visit(ast);
 }
 
-/** Show removed time-travel clauses and LATERAL VIEW columns on the matching table nodes. */
+/** Label object kinds that were rewritten to a plain table or view. */
 export function annotateDatabricksNodes(
     nodes: Array<{ type: string; label: string; alias?: string; details?: string[]; description?: string; accessMode?: string; tableCategory?: string; children?: any[] }>,
     annotations: DatabricksAnnotations,
 ): void {
-    if (!annotations.timeTravel.length && !annotations.lateralColumns.length && !annotations.objectKind) { return; }
+    if (!annotations.objectKind) { return; }
     const visit = (list: typeof nodes): void => {
         for (const node of list) {
-            if (node.type === 'table') {
-                const key = relationKey(node.label, node.alias);
-                const unaliased = relationKey(node.label);
-                const travel = annotations.timeTravel.find(entry => entry.key === key)
-                    ?? annotations.timeTravel.find(entry => entry.key === unaliased);
-                if (travel && !node.details?.includes(travel.detail)) {
-                    node.details = [...(node.details ?? []), travel.detail];
-                }
-                const alias = (node.alias ?? node.label).toLowerCase();
-                const lateral = node.tableCategory === 'table_function'
-                    ? annotations.lateralColumns.find(entry => entry.alias === alias)
-                    : undefined;
-                const columnsDetail = lateral ? `Columns: ${lateral.columns.join(', ')}` : '';
-                if (lateral && !node.details?.includes(columnsDetail)) {
-                    node.details = [...(node.details ?? []), columnsDetail];
-                }
-            }
             if (annotations.objectKind && node.accessMode === 'write') {
                 node.description = `Databricks ${annotations.objectKind.toLowerCase()}`;
             }

@@ -19,6 +19,7 @@ import {
     getCteNameKey,
     getFromItemDisplayName,
     getFromItemIdentity,
+    getFromItemDetails,
     getFromItemLookupKey,
     getTableName,
     getTableValuedFunctionName,
@@ -912,7 +913,7 @@ function processFromItem(
             description: asJoin
                 ? `Joined table function (${tableValuedFunctionName})`
                 : `Table function source (${tableValuedFunctionName})`,
-            details,
+            details: getFromItemDetails(fromItem, details),
             tableCategory: 'table_function',
             x: 0, y: 0, width: 140, height: 60
         });
@@ -966,7 +967,7 @@ function processFromItem(
         description: cteKey !== undefined
             ? (asJoin ? 'Joined CTE reference' : 'CTE reference')
             : (asJoin ? 'Joined table' : 'Source table'),
-        details: tableAlias ? [`Alias: ${tableAlias}`] : undefined,
+        details: getFromItemDetails(fromItem, tableAlias ? [`Alias: ${tableAlias}`] : undefined),
         tableCategory: cteKey !== undefined ? 'cte_reference' : 'physical',
         x: 0, y: 0, width: 140, height: 60
     });
@@ -1046,7 +1047,7 @@ function parseCteOrSubqueryInternals(
                         relationIdentity: getFromItemIdentity(fromItem),
                         description: cteKey !== undefined ? 'CTE reference' : 'Table',
                         tableCategory: cteKey !== undefined ? 'cte_reference' : 'physical',
-                        details: tableAlias ? [`Alias: ${tableAlias}`] : undefined,
+                        details: getFromItemDetails(fromItem, tableAlias ? [`Alias: ${tableAlias}`] : undefined),
                         parentId: parentId,
                         depth: depth + 1,
                         x: 0, y: 0, width: 100, height: 32
@@ -1090,7 +1091,7 @@ function parseCteOrSubqueryInternals(
                         relationIdentity: getFromItemIdentity(fromItem),
                         joinType: String(fromItem.join || 'JOIN').toUpperCase(),
                         description: 'Join',
-                        details: joinDetails,
+                        details: getFromItemDetails(fromItem, joinDetails),
                         parentId: parentId,
                         depth: depth + 1,
                         x: 0, y: 0, width: 140, height: 60

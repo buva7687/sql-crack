@@ -12,6 +12,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Automatic detection of Databricks SQL, and a hint to switch to Databricks when its syntax appears under another dialect.
 
 ### Fixed
+- Preserve identifiers named `variant` and comparison expressions when rewriting Databricks complex types.
+- Keep Databricks semi/anti joins and time-travel details attached to the correct query and relation, including embedded INSERT queries. Exclude right-side semi/anti columns and `SELECT * EXCEPT` columns from wildcard lineage.
+- Preserve quoted `CROSS`/`NATURAL` aliases when repairing joins, and ignore INSERT text inside CTE string literals when naming query tabs.
 - Show the full `catalog.schema.table` name for three-part `CREATE TABLE` and `CREATE VIEW` targets. They were labelled `catalog.table`.
 - Stop describing semi and anti joins as outer joins in SQL Flow.
 - Show `FROM a CROSS JOIN b` and `FROM a NATURAL JOIN b` as cross and natural joins in PostgreSQL, Snowflake, Redshift, Trino, SQLite and Oracle. The left table was given the alias `CROSS` or `NATURAL` and the join was shown as an inner join.

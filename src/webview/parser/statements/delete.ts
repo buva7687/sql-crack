@@ -98,8 +98,9 @@ function splitTopLevelComma(input: string): string[] {
 }
 
 function parseSelectAst(selectSql: string, dialect: SqlDialect = 'PostgreSQL'): any | null {
+    const preparedSql = preprocessDatabricksSyntax(selectSql, dialect) ?? selectSql;
     try {
-        return repairJoinKeywordAliases(SELECT_PARSER.astify(preprocessDatabricksSyntax(selectSql, dialect) ?? selectSql, { database: getParserGrammar(dialect) }));
+        return repairJoinKeywordAliases(SELECT_PARSER.astify(preparedSql, { database: getParserGrammar(dialect) }), preparedSql, dialect);
     } catch {
         return null;
     }

@@ -165,7 +165,7 @@ function parseSelectAst(querySql: string): any | null {
 
     for (const candidate of candidates) {
         try {
-            const ast = repairJoinKeywordAliases(SELECT_PARSER.astify(candidate, { database: 'PostgreSQL' }));
+            const ast = repairJoinKeywordAliases(SELECT_PARSER.astify(candidate, { database: 'PostgreSQL' }), candidate, 'Oracle');
             return Array.isArray(ast) ? ast[0] : ast;
         } catch {
             continue;

@@ -2,7 +2,7 @@ import { Parser } from 'node-sql-parser';
 import type { FlowEdge, FlowNode, ParseResult, QueryStats, SqlDialect } from '../../types';
 import type { ParserContext } from '../context';
 import { findMatchingParen, maskStringsAndComments, stripSqlComments } from '../dialects/preprocessing';
-import { preprocessDatabricksSyntax } from '../dialects/databricks';
+import { collectDatabricksAnnotations, preprocessDatabricksSyntax, restoreDatabricksAst } from '../dialects/databricks';
 import { getParserGrammar } from '../../../shared/dialect';
 import { repairJoinKeywordAliases } from '../astUtils';
 
@@ -187,8 +187,11 @@ function parseSelectAst(selectSql: string, dialect: SqlDialect): any | null {
     const parser = new Parser();
     const parserDialect = getParserGrammar(dialect);
 
+    const preparedSql = preprocessDatabricksSyntax(selectSql, dialect) ?? selectSql;
     try {
-        return repairJoinKeywordAliases(parser.astify(preprocessDatabricksSyntax(selectSql, dialect) ?? selectSql, { database: parserDialect }));
+        const ast = repairJoinKeywordAliases(parser.astify(preparedSql, { database: parserDialect }), preparedSql, dialect);
+        if (dialect === 'Databricks') { restoreDatabricksAst(ast, collectDatabricksAnnotations(selectSql)); }
+        return ast;
     } catch {
         return null;
     }

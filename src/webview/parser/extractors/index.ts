@@ -11,6 +11,7 @@ export {
     getTableName,
     getCteNameKey,
     getFromItemIdentity,
+    getFromItemDetails,
     getNormalizedFromAlias,
     getFromItemDisplayName,
     getFromItemLookupKey,

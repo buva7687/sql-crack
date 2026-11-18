@@ -6,7 +6,7 @@ import {
     rankDialectScores
 } from './parser/dialects/detection';
 import { regexFallbackParse } from './parser/dialects/fallback';
-import { annotateDatabricksNodes, collectDatabricksAnnotations, restoreDatabricksAst, rewriteDatabricksSyntax } from './parser/dialects/databricks';
+import { annotateDatabricksNodes, collectDatabricksAnnotations, normalizeDatabricksIdentifiers, restoreDatabricksAst, rewriteDatabricksSyntax } from './parser/dialects/databricks';
 import { getParserGrammar } from '../shared/dialect';
 import { repairJoinKeywordAliases } from './parser/astUtils';
 import {
@@ -1374,12 +1374,15 @@ function parseSqlForDialect(sql: string, dialect: SqlDialect, options: ParseOpti
     try {
         let ast: any;
         let effectiveDialect = dialect;
+        let parsedSql = sql;
 
         const parseWithDialect = (targetDialect: SqlDialect, sqlText: string = sql): any => {
             // Unsupported dialects use an existing grammar with their own identifier semantics.
             const parserDialect = getParserGrammar(targetDialect);
             try {
-                return parser.astify(sqlText, { database: parserDialect });
+                const parsed = parser.astify(sqlText, { database: parserDialect });
+                parsedSql = sqlText;
+                return parsed;
             } catch (parseError) {
                 const postgresWindowCompatibilityAst = tryParsePostgresWindowCompatibilityAstFallback(
                     parser,
@@ -1463,8 +1466,13 @@ function parseSqlForDialect(sql: string, dialect: SqlDialect, options: ParseOpti
             });
         }
         const statements = (Array.isArray(ast) ? ast : [ast]).filter(Boolean);
-        repairJoinKeywordAliases(statements);
-        const databricksAnnotations = effectiveDialect === 'Databricks' ? collectDatabricksAnnotations(originalSql) : null;
+        repairJoinKeywordAliases(statements, parsedSql, effectiveDialect);
+        // Annotation scopes follow the SELECT order after Jinja and CTE hoisting.
+        let databricksAnnotations = null;
+        if (effectiveDialect === 'Databricks') {
+            const annotationSource = preprocessJinjaTemplates(normalizeDatabricksIdentifiers(originalSql)).rewritten;
+            databricksAnnotations = collectDatabricksAnnotations(hoistNestedCtes(annotationSource) ?? annotationSource);
+        }
         if (databricksAnnotations) { restoreDatabricksAst(statements, databricksAnnotations); }
 
         for (const stmt of statements) {

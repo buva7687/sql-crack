@@ -51,7 +51,7 @@ export function getSelectProjection(stmt: any, shapes: CteColumns, dialect: SqlD
     const columns = stmt?.columns === '*' ? ['*'] : stmt?.columns;
     if (!Array.isArray(columns)) { return []; }
     if (!columns.some(isWildcardProjection) || !Array.isArray(stmt.from)) { return columns; }
-    const bindings = stmt.from.map((item: any) => ({
+    const bindings = stmt.from.filter((item: any) => !/\b(?:SEMI|ANTI)\b/i.test(item.join || '')).map((item: any) => ({
         qualifier: getNormalizedFromAlias(item) || getTableName(item),
         key: getCteReferenceKey(item, shapes, dialect),
         using: item.using || /\bNATURAL\b/i.test(item.join || ''),
@@ -60,14 +60,27 @@ export function getSelectProjection(stmt: any, shapes: CteColumns, dialect: SqlD
         if (!isWildcardProjection(column)) { return [column]; }
         const qualifier = getAstString(column?.expr?.table);
         const selected = qualifier
-            ? bindings.filter((binding: { qualifier: string }) => binding.qualifier === qualifier)
+            ? bindings.filter((binding: { qualifier: string }) => dialect === 'Databricks'
+                ? binding.qualifier.toLowerCase() === qualifier.toLowerCase()
+                : binding.qualifier === qualifier)
             : bindings;
         if (selected.length === 0 || (qualifier && selected.length !== 1)) { return [column]; }
         if (selected.some((binding: { key?: string; using?: unknown }) => !binding.key || (!qualifier && binding.using))) {
             return [column];
         }
+        const suffix = column?.expr?.suffix;
+        const excluded: Array<{ name: string; qualifier: string | null }> = [];
+        if (dialect === 'Databricks' && getAstString(suffix?.name)?.toLowerCase() === 'exclude') {
+            const args = suffix.args?.value ?? suffix.args;
+            for (const arg of Array.isArray(args) ? args : [args]) {
+                excluded.push({ name: getCteNameKey(arg?.column ?? arg, dialect), qualifier: getAstString(arg?.table)?.toLowerCase() ?? null });
+            }
+        }
         return selected.flatMap((binding: { qualifier: string; key: string }) =>
-            shapes.get(binding.key)!.map(name => ({
+            shapes.get(binding.key)!.filter(name => !excluded.some(exclusion =>
+                exclusion.name === getCteNameKey(name, dialect)
+                && (!exclusion.qualifier || exclusion.qualifier === binding.qualifier.toLowerCase())
+            )).map(name => ({
                 expr: { type: 'column_ref', table: binding.qualifier, column: name },
             }))
         );

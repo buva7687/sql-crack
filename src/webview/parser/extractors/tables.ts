@@ -32,6 +32,11 @@ export function getFromItemIdentity(item: any): NonNullable<FlowNode['relationId
     };
 }
 
+/** Preserve per-relation metadata restored before rendering a SELECT. */
+export function getFromItemDetails(item: any, details?: string[]): string[] | undefined {
+    return Array.isArray(item?.databricksDetails) ? [...(details ?? []), ...item.databricksDetails] : details;
+}
+
 export function getNormalizedFromAlias(item: any): string | null {
     const rawAlias = getAstString(item?.as)?.trim() || '';
     if (!rawAlias) {

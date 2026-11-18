@@ -2,6 +2,7 @@ import { parseSql } from '../../../src/webview/sqlParser';
 import { repairJoinKeywordAliases } from '../../../src/shared/astUtils';
 import { ReferenceExtractor } from '../../../src/workspace/extraction';
 import type { FlowNode, SqlDialect } from '../../../src/webview/types';
+import { Parser } from 'node-sql-parser';
 
 function flatten(nodes: FlowNode[]): FlowNode[] {
     return nodes.flatMap(node => [node, ...flatten(node.children ?? [])]);
@@ -44,5 +45,41 @@ describe('CROSS and NATURAL JOIN parsing', () => {
         const references = new ReferenceExtractor().extractReferencesWithStatus('SELECT * FROM a CROSS JOIN b;', '/a.sql', 'PostgreSQL').references;
         expect(references.map(ref => ref.tableName).sort()).toEqual(['a', 'b']);
         expect(references.some(ref => ref.alias === 'CROSS')).toBe(false);
+    });
+
+    it.each(['Snowflake', 'SQLite', 'MySQL'] as SqlDialect[])('preserves quoted keyword aliases beside genuine CROSS JOINs in %s', dialect => {
+        const quote = dialect === 'MySQL' ? '`' : '"';
+        for (const alias of ['CROSS', 'NATURAL']) {
+            const sql = `SELECT ${quote}${alias}${quote}.id FROM a AS ${quote}${alias}${quote} JOIN b CROSS JOIN c`;
+            const result = parseSql(sql, dialect, { allowDialectFallback: false });
+            expect(result.partial).toBeUndefined();
+            expect(result.nodes.find(node => node.type === 'table' && node.label === 'a')?.alias).toBe(alias);
+            expect(result.nodes.filter(node => node.type === 'join').map(node => node.joinType)).toEqual(['INNER JOIN', 'CROSS JOIN']);
+        }
+    });
+
+    it.each([String.raw`SELECT '\' AS s FROM a CROSS JOIN b`, 'SELECT $$INNER JOIN$$ AS s FROM a CROSS JOIN b'])(
+        'ignores quoted text while locating PostgreSQL joins in %s', sql => {
+            const ast: any = new Parser().astify('SELECT 1 FROM a CROSS JOIN b', { database: 'PostgreSQL' });
+            repairJoinKeywordAliases(ast, sql, 'PostgreSQL');
+            expect(ast.from[0].as).toBeNull();
+            expect(ast.from[1].join).toBe('CROSS JOIN');
+        }
+    );
+
+    it('repairs FROM clauses on UPDATE statements', () => {
+        const sql = 'UPDATE target SET id=a.id FROM a CROSS JOIN b';
+        const ast: any = new Parser().astify(sql, { database: 'PostgreSQL' });
+        repairJoinKeywordAliases(ast, sql, 'PostgreSQL');
+        expect(ast.from[0].as).toBeNull();
+        expect(ast.from[1].join).toBe('CROSS JOIN');
+    });
+
+    it('resets source scope between SELECT and UPDATE statements', () => {
+        const sql = 'SELECT 1; UPDATE target SET id=a.id FROM a CROSS JOIN b';
+        const ast: any = new Parser().astify(sql, { database: 'PostgreSQL' });
+        repairJoinKeywordAliases(ast, sql, 'PostgreSQL');
+        expect(ast[1].from[0].as).toBeNull();
+        expect(ast[1].from[1].join).toBe('CROSS JOIN');
     });
 });

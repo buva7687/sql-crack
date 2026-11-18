@@ -116,4 +116,10 @@ describe('extractQueryLabel', () => {
     it('falls back when SQL is only comments', () => {
         expect(extractQueryLabel('-- just a comment', 0)).toBe('Q1');
     });
+
+    it('ignores INSERT-looking literals while finding a WITH statement target', () => {
+        const sql = "WITH recent AS (SELECT ') INSERT INTO fake VALUES (' AS message FROM events) SELECT * FROM recent";
+        expect(extractQueryLabel(sql)).toBe('CTE recent');
+        expect(extractQueryLabel(sql.replace('SELECT * FROM recent', 'INSERT INTO real SELECT * FROM recent'))).toBe('INSERT real');
+    });
 });

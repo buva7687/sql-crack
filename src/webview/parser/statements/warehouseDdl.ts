@@ -274,12 +274,13 @@ function parseSelectAst(selectSql: string, dialect: ParserContext['dialect']): a
     const parser = new Parser();
     const parserDialect = getParserGrammar(dialect);
 
+    const preparedSql = preprocessDatabricksSyntax(selectSql, dialect) ?? selectSql;
     try {
-        return repairJoinKeywordAliases(parser.astify(preprocessDatabricksSyntax(selectSql, dialect) ?? selectSql, { database: parserDialect }));
+        return repairJoinKeywordAliases(parser.astify(preparedSql, { database: parserDialect }), preparedSql, dialect);
     } catch {
         if (dialect === 'Redshift') {
             try {
-                return repairJoinKeywordAliases(parser.astify(selectSql, { database: 'PostgreSQL' }));
+                return repairJoinKeywordAliases(parser.astify(selectSql, { database: 'PostgreSQL' }), selectSql, dialect);
             } catch {
                 return null;
             }
