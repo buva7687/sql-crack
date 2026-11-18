@@ -1,6 +1,7 @@
 import { getQueryScopeOffsets, visitQueryScopes } from './queryScopes';
 import { dialectSupportsBackslashEscapes, dialectSupportsHashComments, maskSqlCommentsPreservingPositions } from './stringUtils';
 import { normalizeDialect } from './dialect';
+import { annotateSqlIdentifiers } from './sqlIdentifiers';
 
 /**
  * Unwrap identifier-like AST nodes produced by node-sql-parser.
@@ -35,6 +36,13 @@ export function unwrapIdentifierValue(value: any): string | undefined {
 }
 
 const JOIN_KEYWORD_ALIAS = /^(?:CROSS|NATURAL)$/i;
+
+/** Restore join semantics and identifier provenance lost by parser grammars. */
+export function prepareSqlAst<T>(ast: T, sql: string, dialect: string): T {
+    repairJoinKeywordAliases(ast, sql, dialect);
+    annotateSqlIdentifiers(ast, sql, dialect);
+    return ast;
+}
 
 /**
  * Undo a node-sql-parser misread of `CROSS JOIN` and `NATURAL JOIN`.

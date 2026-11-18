@@ -4,7 +4,7 @@ import type { ParserContext } from '../context';
 import { findMatchingParen, maskStringsAndComments, stripSqlComments } from '../dialects/preprocessing';
 import { collectDatabricksAnnotations, preprocessDatabricksSyntax, restoreDatabricksAst } from '../dialects/databricks';
 import { getParserGrammar } from '../../../shared/dialect';
-import { repairJoinKeywordAliases } from '../astUtils';
+import { prepareSqlAst } from '../astUtils';
 
 type GenIdFn = (prefix: string) => string;
 type ProcessSelectFn = (
@@ -189,7 +189,7 @@ function parseSelectAst(selectSql: string, dialect: SqlDialect): any | null {
 
     const preparedSql = preprocessDatabricksSyntax(selectSql, dialect) ?? selectSql;
     try {
-        const ast = repairJoinKeywordAliases(parser.astify(preparedSql, { database: parserDialect }), preparedSql, dialect);
+        const ast = prepareSqlAst(parser.astify(preparedSql, { database: parserDialect }), preparedSql, dialect);
         if (dialect === 'Databricks') { restoreDatabricksAst(ast, collectDatabricksAnnotations(selectSql)); }
         return ast;
     } catch {

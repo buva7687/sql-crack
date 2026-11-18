@@ -1,7 +1,7 @@
 import { Parser } from 'node-sql-parser';
 import type { FlowEdge, FlowNode, ParseResult, QueryStats } from '../../types';
 import type { ParserContext } from '../context';
-import { repairJoinKeywordAliases } from '../astUtils';
+import { prepareSqlAst } from '../astUtils';
 import {
     findMatchingParen,
     maskStringsAndComments,
@@ -165,7 +165,7 @@ function parseSelectAst(querySql: string): any | null {
 
     for (const candidate of candidates) {
         try {
-            const ast = repairJoinKeywordAliases(SELECT_PARSER.astify(candidate, { database: 'PostgreSQL' }), candidate, 'Oracle');
+            const ast = prepareSqlAst(SELECT_PARSER.astify(candidate, { database: 'PostgreSQL' }), candidate, 'Oracle');
             return Array.isArray(ast) ? ast[0] : ast;
         } catch {
             continue;

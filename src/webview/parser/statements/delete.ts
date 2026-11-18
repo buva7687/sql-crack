@@ -4,7 +4,7 @@ import type { ParserContext } from '../context';
 import { findMatchingParen, maskStringsAndComments, stripSqlComments } from '../dialects/preprocessing';
 import { preprocessDatabricksSyntax } from '../dialects/databricks';
 import { getParserGrammar } from '../../../shared/dialect';
-import { repairJoinKeywordAliases } from '../astUtils';
+import { prepareSqlAst } from '../astUtils';
 
 export type GenIdFn = (prefix: string) => string;
 type ProcessSelectFn = (
@@ -100,7 +100,7 @@ function splitTopLevelComma(input: string): string[] {
 function parseSelectAst(selectSql: string, dialect: SqlDialect = 'PostgreSQL'): any | null {
     const preparedSql = preprocessDatabricksSyntax(selectSql, dialect) ?? selectSql;
     try {
-        return repairJoinKeywordAliases(SELECT_PARSER.astify(preparedSql, { database: getParserGrammar(dialect) }), preparedSql, dialect);
+        return prepareSqlAst(SELECT_PARSER.astify(preparedSql, { database: getParserGrammar(dialect) }), preparedSql, dialect);
     } catch {
         return null;
     }

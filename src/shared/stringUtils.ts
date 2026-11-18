@@ -158,6 +158,8 @@ export function isHashTempTableIdentifierAt(sql: string, offset: number): boolea
 export interface StripSqlCommentsOptions {
     /** Also mask quoted tokens when producing a position-preserving structural view. */
     maskQuotedText?: boolean;
+    /** Mask value literals while retaining delimited identifiers. */
+    maskStringLiterals?: boolean;
     /** Set false for MySQL-family SQL, where $$ can be a statement delimiter. */
     dollarQuotes?: boolean;
     /** Set false where an inner block-comment opener is plain text. */
@@ -268,7 +270,7 @@ export function maskSqlCommentsPreservingPositions(
 
         const dollarQuotedEnd = options.dollarQuotes === false ? null : getDollarQuotedTokenEnd(sql, i);
         if (dollarQuotedEnd !== null) {
-            if (options.maskQuotedText) { maskRange(i, dollarQuotedEnd); }
+            if (options.maskQuotedText || options.maskStringLiterals) { maskRange(i, dollarQuotedEnd); }
             i = dollarQuotedEnd;
             continue;
         }
@@ -294,7 +296,7 @@ export function maskSqlCommentsPreservingPositions(
                 }
                 i++;
             }
-            if (options.maskQuotedText) { maskRange(start, i); }
+            if (options.maskQuotedText || options.maskStringLiterals && ch === "'") { maskRange(start, i); }
             continue;
         }
 

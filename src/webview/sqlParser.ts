@@ -8,7 +8,7 @@ import {
 import { regexFallbackParse } from './parser/dialects/fallback';
 import { annotateDatabricksNodes, collectDatabricksAnnotations, normalizeDatabricksIdentifiers, restoreDatabricksAst, rewriteDatabricksSyntax } from './parser/dialects/databricks';
 import { getParserGrammar } from '../shared/dialect';
-import { repairJoinKeywordAliases } from './parser/astUtils';
+import { prepareSqlAst } from './parser/astUtils';
 import {
     collapseSnowflakePaths,
     hasOracleHints,
@@ -1466,7 +1466,7 @@ function parseSqlForDialect(sql: string, dialect: SqlDialect, options: ParseOpti
             });
         }
         const statements = (Array.isArray(ast) ? ast : [ast]).filter(Boolean);
-        repairJoinKeywordAliases(statements, parsedSql, effectiveDialect);
+        prepareSqlAst(statements, parsedSql, effectiveDialect);
         // Annotation scopes follow the SELECT order after Jinja and CTE hoisting.
         let databricksAnnotations = null;
         if (effectiveDialect === 'Databricks') {
