@@ -1,5 +1,5 @@
 import { parseSql } from '../../../src/webview/sqlParser';
-import type { SqlDialect } from '../../../src/webview/types';
+import type { FlowNode, SqlDialect } from '../../../src/webview/types';
 
 const CTES = 'WITH a AS (SELECT id, name FROM src_a), b AS (SELECT id FROM src_b) ';
 
@@ -32,5 +32,53 @@ describe('qualified star exclusions', () => {
     it('leaves the star unexpanded when the qualifier names no relation in the FROM clause', () => {
         expect(lineage(`${CTES}SELECT * EXCLUDE (zz.id) FROM a JOIN b ON a.id = b.id`, 'Snowflake')
             .map(column => column.output)).toEqual(['*']);
+    });
+});
+
+function flatten(nodes: FlowNode[]): FlowNode[] {
+    return nodes.flatMap(node => [node, ...flatten(node.children ?? [])]);
+}
+
+/** Dead-column warnings keyed by the CTE whose projection they belong to. */
+function deadColumnsByCte(sql: string, dialect: SqlDialect): Record<string, string[]> {
+    const result = parseSql(sql, dialect, { allowDialectFallback: false });
+    expect(result.error).toBeUndefined();
+    const nodes = flatten(result.nodes);
+    const dead: Record<string, string[]> = {};
+    for (const node of nodes) {
+        const columns = (node.warnings ?? [])
+            .filter(warning => warning.type === 'dead-column')
+            .map(warning => /Column "([^"]+)"/.exec(warning.message)?.[1] ?? warning.message);
+        if (columns.length === 0) { continue; }
+        const cte = nodes.find(candidate => candidate.id === node.parentId);
+        const name = (cte?.label ?? '?').replace(/^with\s+(recursive\s+)?/i, '');
+        dead[name] = [...(dead[name] ?? []), ...columns];
+    }
+    return dead;
+}
+
+describe('dead-column hints with qualified star exclusions', () => {
+    // Qualified body columns keep b's body from reading as a use of a's columns.
+    const SHAPES = 'WITH a AS (SELECT sa.id, sa.name FROM src_a sa), b AS (SELECT sb.id, sb.x FROM src_b sb) ';
+
+    it.each([
+        ['Snowflake', 'EXCLUDE'],
+        ['Databricks', 'EXCEPT'],
+    ] as Array<[SqlDialect, string]>)('flags only the excluded relation column in %s', (dialect, keyword) => {
+        const join = 'FROM a JOIN b ON a.name = b.x';
+        expect(deadColumnsByCte(`${SHAPES}SELECT * ${keyword} (a.id) ${join}`, dialect)).toEqual({ a: ['id'] });
+        expect(deadColumnsByCte(`${SHAPES}SELECT * ${keyword} (b.id) ${join}`, dialect)).toEqual({ b: ['id'] });
+        expect(deadColumnsByCte(`${SHAPES}SELECT * ${keyword} (id) ${join}`, dialect)).toEqual({ a: ['id'], b: ['id'] });
+    });
+
+    it('does not treat the exclusion qualifier as an excluded column name', () => {
+        const sql = 'WITH a AS (SELECT name FROM src_a), b AS (SELECT a, x FROM src_b) '
+            + 'SELECT * EXCLUDE (a.name) FROM a JOIN b ON a.name = b.x';
+        expect(deadColumnsByCte(sql, 'Snowflake')).toEqual({});
+    });
+
+    it('applies a qualified exclusion through a relation alias', () => {
+        const sql = `${SHAPES}SELECT * EXCLUDE (p.id) FROM a p JOIN b q ON p.name = q.x`;
+        expect(deadColumnsByCte(sql, 'Snowflake')).toEqual({ a: ['id'] });
     });
 });
