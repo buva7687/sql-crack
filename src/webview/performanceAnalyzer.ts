@@ -1,5 +1,6 @@
 import { FlowNode, FlowEdge, OptimizationHint } from './types';
 import { unwrapIdentifierValue } from './parser/astUtils';
+import { isLambdaParameterRef } from '../shared';
 
 export interface IndexSuggestion {
     columns: string[];
@@ -19,7 +20,8 @@ function normalizeColumnReference(columnRef: any): string | null {
         return typeof columnRef === 'string' ? columnRef : null;
     }
 
-    if (columnRef.type !== 'column_ref') {
+    // `x` in `exists(items, x -> x.flag)` is a lambda parameter, not a column.
+    if (columnRef.type !== 'column_ref' || isLambdaParameterRef(columnRef)) {
         return null;
     }
 

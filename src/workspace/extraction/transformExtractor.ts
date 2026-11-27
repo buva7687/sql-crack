@@ -8,7 +8,7 @@ import {
 } from './types';
 import { readColumnIdentifier } from './astIdentifiers';
 import { logger } from '../../logger';
-import { unwrapIdentifierValue } from '../../shared';
+import { isLambdaParameterRef, unwrapIdentifierValue } from '../../shared';
 import type {
     AstSelectStatement,
     AstColumn,
@@ -120,6 +120,8 @@ export class TransformExtractor {
         tableAliases: Map<string, string>
     ): void {
         if (!expr) {return;}
+        // `x` in `transform(items, x -> x.price)` is a lambda parameter, not a column.
+        if (isLambdaParameterRef(expr)) {return;}
 
         // Direct column reference
         if (expr.type === 'column_ref') {

@@ -673,7 +673,8 @@ const SESSION_COMMAND_PATTERNS: Array<{
     { pattern: /^VACUUM\s+(\S+)/i, type: 'VACUUM', description: (m) => `Vacuum table: ${m[1]}`, dialects: ['Databricks'] },
     { pattern: /^ANALYZE\s+TABLE\s+(\S+)/i, type: 'ANALYZE TABLE', description: (m) => `Compute statistics: ${m[1]}`, dialects: ['Databricks'] },
     { pattern: /^REFRESH\s+(STREAMING\s+TABLE|MATERIALIZED\s+VIEW|TABLE|FOREIGN\s+(?:CATALOG|SCHEMA|TABLE))\s+(\S+)/i, type: 'REFRESH', description: (m) => `Refresh ${m[1].toLowerCase().replace(/\s+/g, ' ')}: ${m[2]}`, dialects: ['Databricks'] },
-    { pattern: /^(?:LAZY\s+)?CACHE\s+TABLE\s+(\S+)/i, type: 'CACHE TABLE', description: (m) => `Cache table: ${m[1]}`, dialects: ['Databricks'] },
+    // CACHE TABLE t ... AS SELECT reads other tables and is parsed as a CREATE TABLE ... AS.
+    { pattern: /^CACHE\s+(?:LAZY\s+)?TABLE\s+((?:`[^`]*`|"[^"]*"|[^\s(;`"])+)(?:\s+OPTIONS\s*\([^)]*\))?\s*;?\s*$/i, type: 'CACHE TABLE', description: (m) => `Cache table: ${m[1]}`, dialects: ['Databricks'] },
     { pattern: /^UNCACHE\s+TABLE\s+(?:IF\s+EXISTS\s+)?(\S+)/i, type: 'UNCACHE TABLE', description: (m) => `Uncache table: ${m[1]}`, dialects: ['Databricks'] },
     { pattern: /^RESTORE\s+TABLE\s+(\S+)\s+TO\s+(VERSION|TIMESTAMP)\s+AS\s+OF\s+(.+)/i, type: 'RESTORE TABLE', description: (m) => `Restore ${m[1]} to ${m[2].toLowerCase()} ${m[3].trim()}`, dialects: ['Databricks'] },
     { pattern: /^CONVERT\s+TO\s+DELTA\s+(\S+)/i, type: 'CONVERT TO DELTA', description: (m) => `Convert to Delta: ${m[1]}`, dialects: ['Databricks'] },

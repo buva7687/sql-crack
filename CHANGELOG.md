@@ -18,6 +18,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Keep Databricks semi/anti joins and time-travel details attached to the correct query and relation, including embedded INSERT queries. Exclude right-side semi/anti columns and `SELECT * EXCEPT` columns from wildcard lineage.
 - Parse Databricks `DELETE` statements in SQL Flow. They fell back to a partial graph.
 - Trace unqualified backtick columns such as `` `order id` `` to their source table in Databricks column lineage and Workspace column lists. They showed as an unnamed expression with no source.
+- Show the tables read by Databricks `CACHE [LAZY] TABLE t [AS] SELECT ...` in SQL Flow and Workspace, and define the cached table in Workspace. The statement was shown as a session command with no tables. A plain `CACHE TABLE t` still is.
+- Stop listing lambda parameters such as `x` in `transform(items, x -> x.price)` as source columns in column lineage, Workspace transformations and indexing hints (Databricks, Snowflake, Athena).
 - Ignore INSERT text inside CTE string literals when naming query tabs.
 - Apply a qualified star exclusion such as `* EXCLUDE (a.id)` only to relation `a` in wildcard lineage. Snowflake previously dropped that column from every joined relation.
 - Apply qualified star exclusions per relation in dead-column hints. `* EXCLUDE (a.id)` no longer marks `id` dead in other joined CTEs, and no longer treats `a` as an excluded column or the excluded `a.id` as a use.

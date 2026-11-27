@@ -491,6 +491,32 @@ const steps: Step[] = [
         }
         return rewrites;
     },
+    // CACHE [LAZY] TABLE t [OPTIONS (...)] [AS] query → CREATE TEMPORARY TABLE t AS query.
+    perStatement((sql, masked, features) => {
+        const head = new RegExp(String.raw`^\s*CACHE\s+(?:LAZY\s+)?TABLE\s+(${QUALIFIED})`, 'iy');
+        const match = head.exec(masked);
+        if (!match) { return []; }
+        let cursor = match[0].length;
+        const options = /\s*OPTIONS\s*\(/iy;
+        options.lastIndex = cursor;
+        if (options.exec(masked)) {
+            const close = matchParen(masked, options.lastIndex - 1);
+            if (close < 0) { return []; }
+            cursor = close + 1;
+        }
+        const as = /\s*AS\b/iy;
+        as.lastIndex = cursor;
+        if (as.exec(masked)) { cursor = as.lastIndex; }
+        const queryStart = skipSpace(masked, cursor);
+        if (!/^(?:\(\s*)*(?:SELECT|WITH|VALUES|TABLE|FROM)\b/i.test(masked.slice(queryStart))) { return []; }
+        const nameStart = match[0].length - match[1].length;
+        features.add('CACHE TABLE');
+        return [{
+            start: masked.search(/\S/),
+            end: queryStart,
+            text: `CREATE TEMPORARY TABLE ${sql.slice(nameStart, match[0].length)} AS `,
+        }];
+    }),
     // CREATE STREAMING TABLE / MATERIALIZED VIEW, and table options the grammar rejects.
     perStatement((_sql, masked, features) => {
         const rewrites: Rewrite[] = [];
@@ -838,7 +864,9 @@ export function annotateDatabricksNodes(
     visit(nodes);
 }
 
-const UTILITY_STATEMENT = /^\s*(?:OPTIMIZE|VACUUM|ANALYZE\s+TABLE|REFRESH|(?:LAZY\s+)?CACHE\s+TABLE|UNCACHE\s+TABLE|RESTORE\s+TABLE|CONVERT\s+TO\s+DELTA|(?:FSCK|MSCK)\s+REPAIR|(?:DESCRIBE|DESC)\s+(?:HISTORY|DETAIL)|USE\s+(?:CATALOG|SCHEMA))\b/i;
+// CACHE TABLE counts only without a query; CACHE TABLE t AS SELECT reads other tables.
+const CACHE_TABLE_ONLY = /^\s*CACHE\s+(?:LAZY\s+)?TABLE\s+[^\s(]+(?:\s+OPTIONS\s*\([^)]*\))?\s*$/i;
+const UTILITY_STATEMENT = /^\s*(?:OPTIMIZE|VACUUM|ANALYZE\s+TABLE|REFRESH|UNCACHE\s+TABLE|RESTORE\s+TABLE|CONVERT\s+TO\s+DELTA|(?:FSCK|MSCK)\s+REPAIR|(?:DESCRIBE|DESC)\s+(?:HISTORY|DETAIL)|USE\s+(?:CATALOG|SCHEMA))\b/i;
 
 /**
  * Blank maintenance and catalog commands (OPTIMIZE, VACUUM, USE CATALOG...)
@@ -852,7 +880,9 @@ export function blankDatabricksUtilityStatements(sql: string): string {
     for (let i = 0; i <= masked.length; i++) {
         if (i < masked.length && masked[i] !== ';') { continue; }
         const statement = sql.slice(start, i);
-        result += UTILITY_STATEMENT.test(masked.slice(start, i)) ? statement.replace(/[^\n]/g, ' ') : statement;
+        const maskedStatement = masked.slice(start, i);
+        const isUtility = UTILITY_STATEMENT.test(maskedStatement) || CACHE_TABLE_ONLY.test(maskedStatement);
+        result += isUtility ? statement.replace(/[^\n]/g, ' ') : statement;
         if (i < masked.length) { result += ';'; }
         start = i + 1;
     }

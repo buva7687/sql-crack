@@ -7,6 +7,7 @@ import {
     ColumnUsageContext
 } from './types';
 import { logger } from '../../logger';
+import { isLambdaParameterRef } from '../../shared';
 
 /**
  * Extracts column-level information from SQL queries
@@ -358,6 +359,8 @@ export class ColumnExtractor {
         context: ColumnUsageContext
     ): void {
         if (!expr) {return;}
+        // `x` in `transform(items, x -> x.price)` is a lambda parameter, not a column.
+        if (isLambdaParameterRef(expr)) {return;}
 
         if (expr.type === 'column_ref') {
             const columnName = this.extractColumnName(expr);
@@ -450,6 +453,7 @@ export class ColumnExtractor {
                 : [list];
 
         for (const item of items) {
+            if (isLambdaParameterRef(item)) { continue; }
             if (item.type === 'column_ref') {
                 const columnName = this.extractColumnName(item);
                 if (columnName) {

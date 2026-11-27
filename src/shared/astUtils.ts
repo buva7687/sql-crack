@@ -2,6 +2,7 @@ import { getQueryScopeOffsets, visitQueryScopes } from './queryScopes';
 import { dialectSupportsBackslashEscapes, dialectSupportsHashComments, maskSqlCommentsPreservingPositions } from './stringUtils';
 import { normalizeDialect } from './dialect';
 import { annotateSqlIdentifiers, tokenizeSqlIdentifiers } from './sqlIdentifiers';
+import { annotateLambdaParameters } from './lambdaParameters';
 import type { Parser } from 'node-sql-parser';
 
 /** Parse escaped T-SQL bracket identifiers through request-local, collision-free names. */
@@ -77,6 +78,7 @@ const JOIN_KEYWORD_ALIAS = /^(?:CROSS|NATURAL)$/i;
 export function prepareSqlAst<T>(ast: T, sql: string, dialect: string): T {
     repairJoinKeywordAliases(ast, sql, dialect);
     annotateSqlIdentifiers(ast, sql, dialect);
+    annotateLambdaParameters(ast);
     return ast;
 }
 
