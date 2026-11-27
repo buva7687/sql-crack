@@ -22,6 +22,7 @@ import { countStartsAtOrBefore, dialectSupportsBackslashEscapes, dialectSupports
 import type { SetOperationTree, StripSqlCommentsOptions } from '../../shared';
 import { selectMultiTableUpdateTargets } from '../../shared/dmlTargets';
 import { parseWorkspaceStatement, preprocessSqlForWorkspaceParsing } from '../parserConfig';
+import { collectBacktickIdentifiers } from '../../webview/parser/dialects/databricks';
 import { buildMergeSourceQuery, splitMergeStatement } from './mergeStatement';
 import type { MergeStatementParts } from './mergeStatement';
 import { getIdentifierSemantics, getQualifiedKey } from '../identifiers';
@@ -97,6 +98,8 @@ export class ReferenceExtractor {
     private queryRelationKeys = new WeakMap<object, string>();
     /** Original USING metadata for exact source nodes in synthetic MERGE SELECTs. */
     private mergeSourceLocations = new WeakMap<object, TableReferenceLocation>();
+    /** Databricks backtick names in the file being extracted. */
+    private backtickIdentifiers: Set<string> | undefined;
 
     constructor(options: Partial<ExtractionOptions> = {}) {
         this.parser = new Parser();
@@ -225,6 +228,7 @@ export class ReferenceExtractor {
         const warnings: string[] = [];
         const parsedStatements: ParsedStatement[] = [];
         const { sql: normalizedSql } = preprocessSqlForWorkspaceParsing(sql, dialect);
+        this.backtickIdentifiers = dialect === 'Databricks' ? collectBacktickIdentifiers(sql) : undefined;
 
         // Pre-collect CTE names via regex BEFORE attempting AST parse.
         // This ensures the catch block (regex fallback) has CTE names available
@@ -325,7 +329,7 @@ export class ReferenceExtractor {
                 continue;
             }
             try {
-                const ast = parseWorkspaceStatement(this.parser, normalizedSql.slice(start, end), dbDialect);
+                const ast = parseWorkspaceStatement(this.parser, normalizedSql.slice(start, end), dbDialect, this.backtickIdentifiers);
                 const statements = (Array.isArray(ast) ? ast : [ast]).filter(Boolean) as AstStatement[];
                 for (const stmt of statements) {
                     parsedStatements.push({ statement: stmt, statementIndex: stmtIndex });
@@ -2049,7 +2053,7 @@ export class ReferenceExtractor {
         const statementSql = sql.slice(start, end);
         const referenceStart = references.length;
         try {
-            const ast = parseWorkspaceStatement(this.parser, buildMergeSourceQuery(statementSql, parts), dbDialect);
+            const ast = parseWorkspaceStatement(this.parser, buildMergeSourceQuery(statementSql, parts), dbDialect, this.backtickIdentifiers);
             const statements = (Array.isArray(ast) ? ast : [ast]).filter(Boolean) as AstStatement[];
             if (!parts.sourceIsQuery) {
                 // Read at the known source offset; quoted names may contain spaces or dots.

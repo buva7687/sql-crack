@@ -996,7 +996,8 @@ function tryParseDialectProxyAstFallback(parser: Parser, sql: string, dialect: S
     const commentStripped = stripSqlComments(sql);
 
     // node-sql-parser has incomplete Snowflake grammar for some DML (notably DELETE ... WHERE).
-    if (dialect === 'Snowflake' && ['DELETE', 'MERGE'].includes(keyword)) {
+    // Databricks parses through the same grammar after its rewrites.
+    if ((dialect === 'Snowflake' || dialect === 'Databricks') && ['DELETE', 'MERGE'].includes(keyword)) {
         proxyDialect = 'PostgreSQL';
     }
 
@@ -1471,7 +1472,7 @@ function parseSqlForDialect(sql: string, dialect: SqlDialect, options: ParseOpti
         let databricksAnnotations = null;
         if (effectiveDialect === 'Databricks') {
             const annotationSource = preprocessJinjaTemplates(normalizeDatabricksIdentifiers(originalSql)).rewritten;
-            databricksAnnotations = collectDatabricksAnnotations(hoistNestedCtes(annotationSource) ?? annotationSource);
+            databricksAnnotations = collectDatabricksAnnotations(hoistNestedCtes(annotationSource) ?? annotationSource, originalSql);
         }
         if (databricksAnnotations) { restoreDatabricksAst(statements, databricksAnnotations); }
 

@@ -12,7 +12,7 @@ import {
 } from './types';
 import { dialectSupportsBackslashEscapes, dialectSupportsHashComments, escapeRegex, getDollarQuoteDelimiterAt, isPostgresJsonPathOperatorAt, maskSqlCommentsPreservingPositions, quotedStringAllowsBackslashEscapes, TextOffsetIndex, unwrapIdentifierValue } from '../../shared';
 import { parseWorkspaceStatement, preprocessSqlForWorkspaceParsing } from '../parserConfig';
-import { collectDatabricksColumnTypes, restoreDatabricksAst } from '../../webview/parser/dialects/databricks';
+import { collectBacktickIdentifiers, collectDatabricksColumnTypes, restoreDatabricksAst } from '../../webview/parser/dialects/databricks';
 import { getIdentifierSemantics } from '../identifiers';
 import { SCHEMA_SQL_RESERVED_WORDS } from './constants';
 
@@ -143,6 +143,7 @@ export class SchemaExtractor {
         const dbDialect = this.mapDialect(dialect);
         // Complex Databricks column types are parsed as JSON; restore them per statement.
         const databricksColumnTypes = dialect === 'Databricks' ? collectDatabricksColumnTypes(sql) : undefined;
+        const backtickIdentifiers = dialect === 'Databricks' ? collectBacktickIdentifiers(sql) : undefined;
         let fallbackDefinitions: SchemaDefinition[] | undefined;
         const statementStarts = [0];
         for (let index = 0; index < normalizedViews.structuralSql.length; index++) {
@@ -159,7 +160,7 @@ export class SchemaExtractor {
 
             const definitionStart = definitions.length;
             try {
-                const ast = parseWorkspaceStatement(this.parser, normalizedSql.slice(start, end).replace(/;\s*$/, ''), dbDialect);
+                const ast = parseWorkspaceStatement(this.parser, normalizedSql.slice(start, end).replace(/;\s*$/, ''), dbDialect, backtickIdentifiers);
                 const columnTypes = databricksColumnTypes?.[statementIndex];
                 if (columnTypes?.size) {
                     restoreDatabricksAst(ast, { joins: [], timeTravel: [], lateralColumns: [], columnTypes });

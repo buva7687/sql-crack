@@ -16,6 +16,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Workspace: read MERGE sources with the full parser instead of the backup parser, so MERGE statements no longer count as "fallback-parsed". Tables read in a MERGE's leading CTEs, its USING subquery and its WHEN-clause subqueries are now found, and a CTE used as the USING source is no longer listed as a table.
 - Preserve identifiers named `variant` and comparison expressions when rewriting Databricks complex types.
 - Keep Databricks semi/anti joins and time-travel details attached to the correct query and relation, including embedded INSERT queries. Exclude right-side semi/anti columns and `SELECT * EXCEPT` columns from wildcard lineage.
+- Parse Databricks `DELETE` statements in SQL Flow. They fell back to a partial graph.
+- Trace unqualified backtick columns such as `` `order id` `` to their source table in Databricks column lineage and Workspace column lists. They showed as an unnamed expression with no source.
 - Ignore INSERT text inside CTE string literals when naming query tabs.
 - Apply a qualified star exclusion such as `* EXCLUDE (a.id)` only to relation `a` in wildcard lineage. Snowflake previously dropped that column from every joined relation.
 - Apply qualified star exclusions per relation in dead-column hints. `* EXCLUDE (a.id)` no longer marks `id` dead in other joined CTEs, and no longer treats `a` as an excluded column or the excluded `a.id` as a use.

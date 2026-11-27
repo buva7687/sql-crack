@@ -1,7 +1,7 @@
 import type { SqlDialect as WebviewSqlDialect } from '../webview/types';
 import { maskStringsAndComments, preprocessForParsing } from '../webview/parser/dialects/preprocessing';
 import type { Parser } from 'node-sql-parser';
-import { blankDatabricksUtilityStatements } from '../webview/parser/dialects/databricks';
+import { blankDatabricksUtilityStatements, restoreBacktickColumns } from '../webview/parser/dialects/databricks';
 import { astifySql, prepareSqlAst } from '../shared/astUtils';
 
 export type SqlDialect = WebviewSqlDialect;
@@ -16,8 +16,23 @@ export function preprocessSqlForWorkspaceParsing(sql: string, dialect: SqlDialec
     return preprocessForParsing(source, dialect, { hoistNestedCtes: false });
 }
 
+/**
+ * Parse one statement. `backtickIdentifiers` (Databricks) names the columns the
+ * rewrite turned into `"name"`, which the proxy grammar reads as strings.
+ */
+export function parseWorkspaceStatement(
+    parser: Parser,
+    sql: string,
+    database: string,
+    backtickIdentifiers?: ReadonlySet<string>
+): ReturnType<Parser['astify']> {
+    const ast = parseWorkspaceStatementAst(parser, sql, database);
+    if (backtickIdentifiers?.size) { restoreBacktickColumns(ast, backtickIdentifiers); }
+    return ast;
+}
+
 /** Parse compound view bodies separately when the parser's CREATE VIEW grammar rejects them. */
-export function parseWorkspaceStatement(parser: Parser, sql: string, database: string): ReturnType<Parser['astify']> {
+function parseWorkspaceStatementAst(parser: Parser, sql: string, database: string): ReturnType<Parser['astify']> {
     try {
         return prepareSqlAst(astifySql(parser, sql, database), sql, database);
     } catch (originalError) {

@@ -29,6 +29,12 @@ export interface DatabricksAnnotations {
     columnTypes: Map<string, string>;
     /** Databricks object kinds rewritten to a plain table or view. */
     objectKind?: 'STREAMING TABLE' | 'MATERIALIZED VIEW' | 'LIVE TABLE';
+    /**
+     * Names written in backticks. They are rewritten to `"name"`, which the
+     * proxy grammar reads as a string when unqualified; Databricks reads `"..."`
+     * as a string too, so only these names are column references.
+     */
+    backtickIdentifiers?: Set<string>;
 }
 
 export interface DatabricksRewriteResult {
@@ -663,8 +669,25 @@ export function collectDatabricksColumnTypes(sql: string): Array<Map<string, str
     return result;
 }
 
-/** Collect what the rewrites remove, from the original SQL. */
-export function collectDatabricksAnnotations(sql: string): DatabricksAnnotations {
+/** Names written in backticks, as the proxy grammar reports them after the rewrite. */
+export function collectBacktickIdentifiers(sql: string): Set<string> {
+    const names = new Set<string>();
+    const masked = maskDatabricksSql(sql);
+    for (let i = 0; i < masked.length; i++) {
+        if (masked[i] !== '`') { continue; }
+        const close = masked.indexOf('`', i + 1);
+        if (close < 0) { break; }
+        names.add(sql.slice(i + 1, close).replace(/``/g, '`'));
+        i = close;
+    }
+    return names;
+}
+
+/**
+ * Collect what the rewrites remove, from the original SQL. Pass
+ * `identifierSource` when `sql` has already had its backticks normalized.
+ */
+export function collectDatabricksAnnotations(sql: string, identifierSource: string = sql): DatabricksAnnotations {
     const masked = maskDatabricksSql(sql);
     const scopes = getQueryScopeOffsets(masked);
     const joinIndices = new Map<number, number>();
@@ -718,14 +741,47 @@ export function collectDatabricksAnnotations(sql: string): DatabricksAnnotations
     const created = readCreateStatement(sql, masked);
     annotations.objectKind = created.objectKind;
     annotations.columnTypes = created.columnTypes;
+    annotations.backtickIdentifiers = collectBacktickIdentifiers(identifierSource);
     return annotations;
 }
 
 /**
+ * Turn unqualified backtick names back into column references. The proxy
+ * grammar parses a bare `"name"` as a string; the node is rewritten in place
+ * to the shape it gives a qualified `t."name"`. Databricks names are
+ * case-insensitive even when quoted, so the plain string loses nothing.
+ */
+export function restoreBacktickColumns(ast: unknown, names: ReadonlySet<string>): void {
+    const seen = new Set<unknown>();
+    const visit = (value: any): void => {
+        if (!value || typeof value !== 'object' || seen.has(value)) { return; }
+        seen.add(value);
+        if (Array.isArray(value)) { value.forEach(visit); return; }
+        // A column_ref already names a column, and its quoted name is the same node type.
+        if (value.type === 'column_ref') { return; }
+        if (value.type === 'double_quote_string' && typeof value.value === 'string'
+            && names.has(value.value.replace(/""/g, '"'))) {
+            const name = value.value;
+            delete value.value;
+            value.type = 'column_ref';
+            value.table = null;
+            value.column = name;
+            return;
+        }
+        for (const key of Object.keys(value)) {
+            // CTE and function names use the same node type but are not columns.
+            if (key !== 'name') { visit(value[key]); }
+        }
+    };
+    visit(ast);
+}
+
+/**
  * Restore what the proxy grammar could not represent: semi and anti join
- * types, and complex column types rewritten to JSON.
+ * types, complex column types rewritten to JSON, and backtick column names.
  */
 export function restoreDatabricksAst(ast: unknown, annotations: DatabricksAnnotations): void {
+    if (annotations.backtickIdentifiers?.size) { restoreBacktickColumns(ast, annotations.backtickIdentifiers); }
     if (!annotations.joins.length && !annotations.timeTravel.length && !annotations.lateralColumns.length && !annotations.columnTypes.size) { return; }
     visitQueryScopes(ast, (statement, scope) => {
         let index = 0;
