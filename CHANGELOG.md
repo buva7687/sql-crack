@@ -14,13 +14,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Fixed
 - Preserve quoted MERGE source identities and navigate to the correct USING relation when CTEs read same-named tables.
 - Workspace: read MERGE sources with the full parser instead of the backup parser, so MERGE statements no longer count as "fallback-parsed". Tables read in a MERGE's leading CTEs, its USING subquery and its WHEN-clause subqueries are now found, and a CTE used as the USING source is no longer listed as a table.
-- Stop listing CTE names under "Tables Used" and in the table count, in every dialect. A CTE referenced more than once no longer raises a "Table is accessed N times" hint suggesting a CTE.
 - Preserve identifiers named `variant` and comparison expressions when rewriting Databricks complex types.
 - Keep Databricks semi/anti joins and time-travel details attached to the correct query and relation, including embedded INSERT queries. Exclude right-side semi/anti columns and `SELECT * EXCEPT` columns from wildcard lineage.
-- Preserve quoted `CROSS`/`NATURAL` aliases when repairing joins, and ignore INSERT text inside CTE string literals when naming query tabs.
+- Ignore INSERT text inside CTE string literals when naming query tabs.
+- Apply a qualified star exclusion such as `* EXCLUDE (a.id)` only to relation `a` in wildcard lineage. Snowflake previously dropped that column from every joined relation.
 - Show the full `catalog.schema.table` name for three-part `CREATE TABLE` and `CREATE VIEW` targets. They were labelled `catalog.table`.
 - Stop describing semi and anti joins as outer joins in SQL Flow.
-- Show `FROM a CROSS JOIN b` and `FROM a NATURAL JOIN b` as cross and natural joins in PostgreSQL, Snowflake, Redshift, Trino, SQLite and Oracle. The left table was given the alias `CROSS` or `NATURAL` and the join was shown as an inner join.
 - Show `WITH ... INSERT OVERWRITE` as an overwrite of its target in Databricks and Hive. Hive previously fell back to a partial result. A query that has to be approximated no longer lists its CTE names as source tables.
 - Read the target of `MERGE WITH SCHEMA EVOLUTION INTO`, and show the columns that a `LATERAL VIEW` generates on its table-function node.
 - Label query tabs for streaming tables, materialized views, `INSERT OVERWRITE` and `WITH ... INSERT` by their target table.
@@ -28,6 +27,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [1.0.2] - 2026-11-24
 
 ### Fixed
+- Honor BigQuery `* EXCEPT` and Snowflake `* EXCLUDE` (including quote-sensitive Snowflake aliases and declared CTE column lists) in SQL Flow wildcard lineage, `UNION` column-count checks, and dead-column hints, while leaving BigQuery `* REPLACE` unexpanded.
+- Navigate schema-qualified and quoted SQL Flow `SELECT INTO` write targets to their `INTO` line instead of `FROM` or earlier string literals.
+- Keep quoted CTE bindings and `CROSS`/`NATURAL` join detection intact when queries reference keyword-named or prefixed columns such as `b.offset`, `src.select`, or `$select`.
+- Resolve recursive self-references for later CTEs in `WITH RECURSIVE` clauses and parenthesized Snowflake `UNION` branches, and avoid repeated tokenization during dead-column detection on large CTE chains.
+- Stop listing a later `WITH RECURSIVE` CTE, or a Snowflake / SQLite CTE with a parenthesized recursive `UNION` branch, as an external table in the Workspace graph.
 - Resolve quoted SQL Flow column qualifiers to their source tables and keep case-distinct aliases attached to separate self-join instances.
 - Navigate Workspace SELECT INTO definitions to their statement after leading comments.
 - Parse SQL Server escaped bracket identifiers such as `[weird]]name]` in write targets, source tables and columns without inventing partial-graph reads.
