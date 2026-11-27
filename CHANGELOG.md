@@ -20,6 +20,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Trace unqualified backtick columns such as `` `order id` `` to their source table in Databricks column lineage and Workspace column lists. They showed as an unnamed expression with no source.
 - Show the tables read by Databricks `CACHE [LAZY] TABLE t [AS] SELECT ...` in SQL Flow and Workspace, and define the cached table in Workspace. The statement was shown as a session command with no tables. A plain `CACHE TABLE t` still is.
 - Stop listing lambda parameters such as `x` in `transform(items, x -> x.price)` as source columns in column lineage, Workspace transformations and indexing hints (Databricks, Snowflake, Athena).
+- Keep Databricks semi and anti join types when a `REPLACE WHERE` predicate contains a subquery. They were shown as inner joins.
+- Parse Databricks `CREATE GLOBAL TEMPORARY VIEW`, and define global temporary views and tables in Workspace. `CREATE GLOBAL TEMPORARY TABLE` definitions in other dialects now navigate to their own line.
+- Show the target table of Databricks pipeline `APPLY CHANGES INTO target FROM source` as written, and its source as read, in SQL Flow and Workspace.
+- Parse Databricks columns named `regexp` or `rlike`. Only the `RLIKE` and `REGEXP` operators are rewritten.
+- Keep Databricks rewrite time linear on files with many unclosed parentheses.
+- Auto-detect Databricks for SQL whose only dialect signals are shared Hive and Databricks syntax, such as `LATERAL VIEW` with a `LEFT SEMI JOIN`. The Hive grammar cannot parse these.
 - Ignore INSERT text inside CTE string literals when naming query tabs.
 - Apply a qualified star exclusion such as `* EXCLUDE (a.id)` only to relation `a` in wildcard lineage. Snowflake previously dropped that column from every joined relation.
 - Apply qualified star exclusions per relation in dead-column hints. `* EXCLUDE (a.id)` no longer marks `id` dead in other joined CTEs, and no longer treats `a` as an excluded column or the excluded `a.id` as a use.

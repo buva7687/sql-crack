@@ -401,6 +401,19 @@ export function detectDialect(sql: string): DialectDetectionResult {
             && !hasOnlyTeradataSampleSignal) ||
         (topMatch.score >= 3 && topMatch.score >= secondMatchScore + 2);
 
+    // Spark SQL that matches only Hive and Databricks patterns (LATERAL VIEW
+    // plus a semi join, say) parses fully only as Databricks, whose rewrites
+    // cover Hive syntax that the Hive grammar rejects.
+    const onlyHiveFamily = matchedDialects.length === 2
+        && matchedDialects.every(match => match.dialect === 'Hive' || match.dialect === 'Databricks');
+    if (!isHighConfidence && onlyHiveFamily) {
+        return {
+            dialect: 'Databricks',
+            scores,
+            confidence: 'high'
+        };
+    }
+
     if (!isHighConfidence) {
         return {
             dialect: null,

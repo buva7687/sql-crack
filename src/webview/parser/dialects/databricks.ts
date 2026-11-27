@@ -117,14 +117,26 @@ function applyRewrites(sql: string, rewrites: Rewrite[]): string {
     return result + sql.slice(cursor);
 }
 
-/** Offset of the `)` matching the `(` at `open`, in masked text. */
+// Matching parens of the masked text a step is working on, built once per text.
+// Scanning from each opener instead is quadratic when openers are unclosed.
+let parenSource: string | undefined;
+let parenMatches: Int32Array = new Int32Array(0);
+
+/** Offset of the `)` matching the `(` at `open`, in masked text, or -1. */
 function matchParen(masked: string, open: number): number {
-    let depth = 0;
-    for (let i = open; i < masked.length; i++) {
-        if (masked[i] === '(') { depth++; }
-        else if (masked[i] === ')' && --depth === 0) { return i; }
+    if (masked[open] !== '(') { return -1; }
+    if (masked !== parenSource) {
+        parenMatches = new Int32Array(masked.length).fill(-1);
+        const openers: number[] = [];
+        for (let i = 0; i < masked.length; i++) {
+            if (masked[i] === '(') { openers.push(i); }
+            else if (masked[i] === ')' && openers.length > 0) { parenMatches[openers.pop()!] = i; }
+        }
     }
-    return -1;
+    // Hold this exact string, even when an equal one was cached: comparing equal
+    // strings that are different objects reads every character on each call.
+    parenSource = masked;
+    return parenMatches[open];
 }
 
 function skipSpace(masked: string, index: number): number {
@@ -132,10 +144,10 @@ function skipSpace(masked: string, index: number): number {
     return index;
 }
 
-/** Offset of the next top-level keyword at or after `from`, or -1. */
-function findTopLevel(masked: string, from: number, pattern: RegExp): number {
+/** Offset of the next top-level keyword in [from, to), or -1. */
+function findTopLevel(masked: string, from: number, pattern: RegExp, to: number = masked.length): number {
     let depth = 0;
-    for (let i = from; i < masked.length; i++) {
+    for (let i = from; i < to; i++) {
         const ch = masked[i];
         if (ch === '(') { depth++; continue; }
         if (ch === ')') { depth--; continue; }
@@ -146,6 +158,70 @@ function findTopLevel(masked: string, from: number, pattern: RegExp): number {
         }
     }
     return -1;
+}
+
+const INSERT_TARGET = new RegExp(String.raw`\bINSERT\s+(INTO|OVERWRITE)(\s+TABLE)?(\s+)(${QUALIFIED})`, 'gi');
+
+/**
+ * Clauses after an INSERT target that the grammar rejects: `PARTITION (...)`,
+ * `BY NAME` and `REPLACE WHERE <predicate>`. The rewrite removes them, so
+ * annotations must not count the SELECTs a predicate may contain.
+ */
+function findInsertTails(masked: string): Array<{ start: number; end: number; replaceWhere: boolean }> {
+    const tails: Array<{ start: number; end: number; replaceWhere: boolean }> = [];
+    for (const match of masked.matchAll(INSERT_TARGET)) {
+        let cursor = match.index + match[0].length;
+        const tail = /\s*(?:PARTITION\s*\(|BY\s+NAME\b|REPLACE\s+(?:WHERE|USING|ON)\b)/iy;
+        for (;;) {
+            tail.lastIndex = cursor;
+            const found = tail.exec(masked);
+            if (!found) { break; }
+            let end = cursor + found[0].length;
+            const replaceWhere = /^\s*REPLACE/i.test(found[0]);
+            if (/^\s*PARTITION/i.test(found[0])) {
+                const close = matchParen(masked, end - 1);
+                if (close < 0) { break; }
+                end = close + 1;
+            } else if (replaceWhere) {
+                const query = findTopLevel(masked, end, /\(\s*SELECT\b|SELECT\b|WITH\b|VALUES\b|TABLE\b|FROM\b/iy);
+                if (query < 0) { break; }
+                end = query;
+            }
+            tails.push({ start: cursor, end, replaceWhere });
+            cursor = end;
+        }
+    }
+    return tails;
+}
+
+// Words after which the next token starts an operand rather than following one.
+// RLIKE and REGEXP are left out of both lists: a column with that name can be either operand.
+const OPERAND_START_KEYWORDS = new Set([
+    'SELECT', 'DISTINCT', 'ALL', 'WHERE', 'AND', 'OR', 'ON', 'BY', 'WHEN', 'THEN', 'ELSE', 'HAVING',
+    'AS', 'IS', 'IN', 'CASE', 'SET', 'QUALIFY', 'FROM', 'JOIN', 'RETURN', 'LIKE', 'BETWEEN',
+]);
+// Words that cannot start the right operand of an infix operator.
+const NON_OPERAND_KEYWORDS = new Set([
+    'FROM', 'AS', 'AND', 'OR', 'WHERE', 'GROUP', 'ORDER', 'LIMIT', 'HAVING', 'UNION', 'INTERSECT', 'EXCEPT',
+    'LIKE', 'IS', 'IN', 'BETWEEN', 'JOIN', 'ON', 'THEN', 'ELSE', 'END', 'WHEN', 'QUALIFY',
+]);
+
+/** True when the word at [start, end) sits between two operands, like `a RLIKE 'x'`. */
+function isInfixOperatorAt(masked: string, start: number, end: number): boolean {
+    let before = masked.slice(0, start).trimEnd();
+    // `a NOT RLIKE 'x'`: the left operand comes before NOT.
+    const not = /\bNOT$/i.exec(before);
+    if (not) { before = before.slice(0, not.index).trimEnd(); }
+    const last = before[before.length - 1];
+    if (!last || /[,(.=<>!+\-*/|&%^~]/.test(last)) { return false; }
+    const previousWord = /[A-Za-z_][\w$]*$/.exec(before)?.[0];
+    if (previousWord && OPERAND_START_KEYWORDS.has(previousWord.toUpperCase())) { return false; }
+
+    const after = masked.slice(end).trimStart();
+    const next = after[0];
+    if (!next || /[,);.=<>!]/.test(next)) { return false; }
+    const nextWord = /^[A-Za-z_][\w$]*/.exec(after)?.[0];
+    return !(nextWord && NON_OPERAND_KEYWORDS.has(nextWord.toUpperCase()));
 }
 
 /** End offset of a value such as `12`, `'2026-01-01'` or `current_date() - INTERVAL 1 DAY`. */
@@ -363,6 +439,8 @@ const steps: Step[] = [
             features.add('IS DISTINCT FROM');
         }
         for (const match of masked.matchAll(/\b(?:RLIKE|REGEXP)\b/gi)) {
+            // Columns and functions can be named rlike or regexp.
+            if (!isInfixOperatorAt(masked, match.index, match.index + match[0].length)) { continue; }
             rewrites.push({ start: match.index, end: match.index + match[0].length, text: 'LIKE' });
             features.add('RLIKE');
         }
@@ -371,11 +449,9 @@ const steps: Step[] = [
             const open = match.index + match[0].length - 1;
             const close = matchParen(masked, open);
             if (close < 0) { continue; }
-            let depth = 0;
             for (let i = open + 1; i < close; i++) {
-                if (masked[i] === '(') { depth++; continue; }
-                if (masked[i] === ')') { depth--; continue; }
-                if (depth !== 0) { continue; }
+                // Skip nested parentheses; their fields belong to the nested call.
+                if (masked[i] === '(') { i = Math.max(i, matchParen(masked, i)); continue; }
                 const field = new RegExp(String.raw`\s+AS\s+${PART}(?=\s*[,)])`, 'iy');
                 field.lastIndex = i;
                 const found = field.exec(masked);
@@ -452,8 +528,9 @@ const steps: Step[] = [
         for (const match of masked.matchAll(/\b(?:TRY_)?CAST\s*\(/gi)) {
             const open = match.index + match[0].length - 1;
             const close = matchParen(masked, open);
-            const as = findTopLevel(masked, open + 1, /AS\b/iy);
-            if (as >= 0 && as < close) { rewriteTypeAt(skipSpace(masked, as + 2)); }
+            if (close < 0) { continue; }
+            const as = findTopLevel(masked, open + 1, /AS\b/iy, close);
+            if (as >= 0) { rewriteTypeAt(skipSpace(masked, as + 2)); }
         }
         for (const match of masked.matchAll(/::\s*/g)) {
             rewriteTypeAt(match.index + match[0].length);
@@ -491,6 +568,32 @@ const steps: Step[] = [
         }
         return rewrites;
     },
+    // CREATE GLOBAL TEMP VIEW: the grammar accepts the view without GLOBAL.
+    perStatement((_sql, masked, features) => {
+        const match = /^\s*CREATE\s+(?:OR\s+REPLACE\s+)?(GLOBAL\s+)TEMP(?:ORARY)?\s+VIEW\b/iy.exec(masked);
+        if (!match) { return []; }
+        const start = match[0].toUpperCase().indexOf('GLOBAL');
+        features.add('global temporary views');
+        return [{ start, end: start + match[1].length, text: '' }];
+    }),
+    // APPLY CHANGES INTO target FROM source KEYS (...) ... → INSERT INTO target SELECT * FROM source.
+    // Keys, sequencing and SCD options do not change which tables are read or written.
+    perStatement((sql, masked, features) => {
+        const head = new RegExp(String.raw`^(\s*)APPLY\s+CHANGES\s+INTO\s+(${QUALIFIED})(\s+)FROM\s+(${QUALIFIED})`, 'iy');
+        const match = head.exec(masked);
+        if (!match) { return []; }
+        const applyStart = match[1].length;
+        // Measure the keywords: the target may itself be named `changes`.
+        const targetStart = /^\s*APPLY\s+CHANGES\s+INTO\s+/i.exec(match[0])![0].length;
+        const targetEnd = targetStart + match[2].length;
+        const fromStart = targetEnd + match[3].length;
+        features.add('APPLY CHANGES');
+        return [
+            { start: applyStart, end: targetStart, text: 'INSERT INTO ' },
+            { start: targetEnd, end: fromStart, text: ' SELECT * ' },
+            { start: match[0].length, end: sql.trimEnd().length, text: '' },
+        ];
+    }),
     // CACHE [LAZY] TABLE t [OPTIONS (...)] [AS] query → CREATE TEMPORARY TABLE t AS query.
     perStatement((sql, masked, features) => {
         const head = new RegExp(String.raw`^\s*CACHE\s+(?:LAZY\s+)?TABLE\s+(${QUALIFIED})`, 'iy');
@@ -567,33 +670,16 @@ const steps: Step[] = [
     // INSERT variants: TABLE keyword, OVERWRITE, PARTITION, BY NAME and REPLACE WHERE.
     (_sql, masked, features) => {
         const rewrites: Rewrite[] = [];
-        const insert = new RegExp(String.raw`\bINSERT\s+(INTO|OVERWRITE)(\s+TABLE)?(\s+)(${QUALIFIED})`, 'gi');
-        for (const match of masked.matchAll(insert)) {
+        for (const match of masked.matchAll(INSERT_TARGET)) {
             if (match[1].toUpperCase() === 'OVERWRITE' || match[2]) {
                 const targetStart = match.index + match[0].length - match[4].length;
                 rewrites.push({ start: match.index, end: targetStart, text: 'INSERT INTO ' });
                 if (match[1].toUpperCase() === 'OVERWRITE') { features.add('INSERT OVERWRITE'); }
             }
-            let cursor = match.index + match[0].length;
-            const tail = /\s*(?:PARTITION\s*\(|BY\s+NAME\b|REPLACE\s+(?:WHERE|USING|ON)\b)/iy;
-            for (;;) {
-                tail.lastIndex = cursor;
-                const found = tail.exec(masked);
-                if (!found) { break; }
-                let end = cursor + found[0].length;
-                if (/^\s*PARTITION/i.test(found[0])) {
-                    const close = matchParen(masked, end - 1);
-                    if (close < 0) { break; }
-                    end = close + 1;
-                } else if (/^\s*REPLACE/i.test(found[0])) {
-                    const query = findTopLevel(masked, end, /\(\s*SELECT\b|SELECT\b|WITH\b|VALUES\b|TABLE\b|FROM\b/iy);
-                    if (query < 0) { break; }
-                    end = query;
-                    features.add('REPLACE WHERE');
-                }
-                rewrites.push({ start: cursor, end, text: ' ' });
-                cursor = end;
-            }
+        }
+        for (const tail of findInsertTails(masked)) {
+            rewrites.push({ start: tail.start, end: tail.end, text: ' ' });
+            if (tail.replaceWhere) { features.add('REPLACE WHERE'); }
         }
         return rewrites;
     },
@@ -714,7 +800,12 @@ export function collectBacktickIdentifiers(sql: string): Set<string> {
  * `identifierSource` when `sql` has already had its backticks normalized.
  */
 export function collectDatabricksAnnotations(sql: string, identifierSource: string = sql): DatabricksAnnotations {
-    const masked = maskDatabricksSql(sql);
+    // Blank what the rewrite removes after INSERT targets, keeping offsets, so
+    // SELECT scopes match the parsed statement.
+    let masked = maskDatabricksSql(sql);
+    for (const tail of findInsertTails(masked)) {
+        masked = masked.slice(0, tail.start) + ' '.repeat(tail.end - tail.start) + masked.slice(tail.end);
+    }
     const scopes = getQueryScopeOffsets(masked);
     const joinIndices = new Map<number, number>();
     const joinsPerScope = new Map<number, number>();
