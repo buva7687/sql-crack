@@ -1,6 +1,7 @@
 import * as path from 'path';
 import { buildDependencyGraph } from '../../../src/workspace/dependencyGraph';
 import { getQualifiedKey } from '../../../src/workspace/identifiers';
+import { LineageBuilder } from '../../../src/workspace/lineage/lineageBuilder';
 import { ReferenceExtractor } from '../../../src/workspace/extraction/referenceExtractor';
 import { SchemaExtractor } from '../../../src/workspace/extraction/schemaExtractor';
 import { SqlDialect } from '../../../src/workspace/extraction/types';
@@ -296,6 +297,26 @@ describe('workspace dependency graph layout and cycle detection', () => {
         expect(graph.edges.some(edge =>
             labels.get(edge.source) === 'orders_snapshot' && labels.get(edge.target) === 'orders'
         )).toBe(true);
+    });
+
+    it.each([
+        'CACHE TABLE hot AS SELECT id FROM main.sales.orders;',
+        "CACHE LAZY TABLE hot OPTIONS ('storageLevel' 'DISK_ONLY') SELECT id FROM main.sales.orders;",
+    ])('links cache table to its source in both Workspace graphs: %s', statement => {
+        const sql = `CREATE TABLE main.sales.orders (id INT);\n-- Cache source\n${statement}\nCACHE TABLE hot;`;
+        const analysis = createExtractedAnalysis('/repo/cache.sql', sql, 'Databricks');
+        expect(analysis.definitions.filter(def => def.name === 'hot')).toEqual([
+            expect.objectContaining({ sql: statement, lineNumber: 3, statementIndex: 1 }),
+        ]);
+        const index = createIndex([analysis]);
+        const graph = buildDependencyGraph(index, 'tables');
+        expect(graph.edges).toEqual([
+            expect.objectContaining({ source: 'graph:table:hot', target: 'graph:table:main.sales.orders' }),
+        ]);
+        const lineage = new LineageBuilder({ dialect: 'Databricks', includeExternal: true, includeColumns: true }).buildFromIndex(index);
+        expect(lineage.edges).toContainEqual(
+            expect.objectContaining({ sourceId: 'table:main.sales.orders', targetId: 'table:hot' })
+        );
     });
 
     it('resolves unqualified references through normalized definition-name fallback', () => {

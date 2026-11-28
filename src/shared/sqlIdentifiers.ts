@@ -249,6 +249,7 @@ function annotateColumnQualifiers(statement: any, qualifiers: Map<string, SqlIde
                 matches.push(value);
                 expressions.set(key, matches);
             }
+            visit(value.suffix);
             return;
         }
         Object.values(value).forEach(visit);

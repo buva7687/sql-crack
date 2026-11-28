@@ -1,7 +1,7 @@
 // Dependency Graph Builder - Create visualization graph from index
 
 import * as path from 'path';
-import { getStatementRelations } from './statementRelations';
+import { getStatementRelations, isQueryBackedTable } from './statementRelations';
 import {
     WorkspaceIndex,
     WorkspaceDependencyGraph,
@@ -281,10 +281,7 @@ function buildTableGraph(
     // Views reference tables, so create edges from views to their source tables.
     for (const analysis of index.files.values()) {
         const dependentDefinitions = analysis.definitions
-            .filter(def => def.type === 'view' || (
-                def.type === 'table'
-                && (/\bAS\s+(?:SELECT|\()/i.test(def.sql) || /^\s*(?:WITH[\s\S]+?)?SELECT[\s\S]+?\bINTO\b/i.test(def.sql))
-            ))
+            .filter(def => def.type === 'view' || isQueryBackedTable(def))
             .sort((a, b) => (a.lineNumber || Number.MAX_SAFE_INTEGER) - (b.lineNumber || Number.MAX_SAFE_INTEGER));
 
         for (let definitionIndex = 0; definitionIndex < dependentDefinitions.length; definitionIndex++) {

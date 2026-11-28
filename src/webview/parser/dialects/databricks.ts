@@ -9,6 +9,7 @@
 
 import type { SqlDialect } from '../../types';
 import { getQueryScopeOffsets, visitQueryScopes } from '../../../shared';
+import { annotateLambdaParameters } from '../../../shared/lambdaParameters';
 import { getAstString, getFromItemIdentity, getTableName } from '../extractors';
 
 interface Rewrite {
@@ -226,7 +227,7 @@ function isInfixOperatorAt(masked: string, start: number, end: number): boolean 
 
 /** End offset of a value such as `12`, `'2026-01-01'` or `current_date() - INTERVAL 1 DAY`. */
 function scanTimeTravelValue(masked: string, start: number): number {
-    const value = /\d+|'x*'|[A-Za-z_][\w$]*\s*(?=\()|[A-Za-z_][\w$]*/y;
+    const value = /(?:TIMESTAMP(?:_NTZ|_LTZ)?\s+)?(?:'x*'|"x*")|:[A-Za-z_]\w*|\$\{[^}\n]+\}|\d+|[A-Za-z_][\w$]*/iy;
     value.lastIndex = start;
     const first = value.exec(masked);
     if (!first) { return start; }
@@ -358,13 +359,16 @@ function perStatement(step: Step): Step {
 // Normalize delimited identifiers before structural CTE rewrites.
 const identifierStep: Step = (sql, masked) => {
     const rewrites: Rewrite[] = [];
-    for (let i = 0; i < masked.length; i++) {
-        if (masked[i] !== '`') { continue; }
-        const close = masked.indexOf('`', i + 1);
-        if (close < 0) { break; }
-        const identifier = sql.slice(i + 1, close).replace(/``/g, '`').replace(/"/g, '""');
-        rewrites.push({ start: i, end: close + 1, text: `"${identifier}"` });
-        i = close;
+    // The proxy must see different delimiters for literals and identifiers,
+    // even when both have the same spelling.
+    for (const quoted of masked.matchAll(/(["`])x*\1/g)) {
+        const start = quoted.index;
+        const end = start + quoted[0].length;
+        const body = sql.slice(start + 1, end - 1);
+        const text = quoted[1] === '`'
+            ? '"' + body.replace(/``/g, '`').replace(/"/g, '""') + '"'
+            : "'" + body.replace(/\\[\s\S]|""|'/g, part => part === "'" ? "''" : part === '""' || part === '\\"' ? '"' : part) + "'";
+        rewrites.push({ start, end, text });
     }
     return rewrites;
 };
@@ -374,7 +378,7 @@ const steps: Step[] = [
     // ${var} and IDENTIFIER(:name) become quoted identifiers so they stay visible.
     (sql, masked, features) => {
         const rewrites: Rewrite[] = [];
-        for (const match of masked.matchAll(/\$\{[^}\n]*\}/g)) {
+        for (const match of masked.matchAll(/(?<![\w$])(?:[A-Za-z_]\w*)?(?:\$\{[^}\n]*\}\w*)+/g)) {
             rewrites.push({ start: match.index, end: match.index + match[0].length, text: `"${sql.slice(match.index, match.index + match[0].length).replace(/"/g, '""')}"` });
             features.add('${} variables');
         }
@@ -849,7 +853,8 @@ export function collectDatabricksAnnotations(sql: string, identifierSource: stri
             afterValue = scanTimeTravelValue(masked, valueStart);
             if (afterValue === valueStart) { continue; }
             const value = sql.slice(valueStart, afterValue).trim();
-            detail = /VERSION/i.test(match[3]) ? `Version ${value}` : `Timestamp ${value}`;
+            detail = /VERSION/i.test(match[3]) ? `Version ${value}`
+                : /^TIMESTAMP(?:_NTZ|_LTZ)?\s/i.test(value) ? value : `Timestamp ${value}`;
         }
         const { alias } = readAlias(sql, masked, afterValue);
         annotations.timeTravel.push({ key: relationKey(name, alias), detail: `Time travel: ${detail}`, scope: scopes[match.index] });
@@ -875,10 +880,16 @@ export function restoreBacktickColumns(ast: unknown, names: ReadonlySet<string>)
         seen.add(value);
         if (Array.isArray(value)) { value.forEach(visit); return; }
         // A column_ref already names a column, and its quoted name is the same node type.
-        if (value.type === 'column_ref') { return; }
+        if (value.type === 'column_ref') {
+            if (typeof value.column === 'string' && value.column.includes('""')) {
+                const name = value.column.replace(/""/g, '"');
+                if (names.has(name)) { value.column = name; }
+            }
+            return;
+        }
         if (value.type === 'double_quote_string' && typeof value.value === 'string'
             && names.has(value.value.replace(/""/g, '"'))) {
-            const name = value.value;
+            const name = value.value.replace(/""/g, '"');
             delete value.value;
             value.type = 'column_ref';
             value.table = null;
@@ -891,6 +902,7 @@ export function restoreBacktickColumns(ast: unknown, names: ReadonlySet<string>)
         }
     };
     visit(ast);
+    annotateLambdaParameters(ast);
 }
 
 /**

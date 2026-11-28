@@ -18,7 +18,8 @@ import type {
     AstCaseExpr,
     AstWindowFuncExpr,
     AstColumnRef,
-    AstTableIdentifier
+    AstTableIdentifier,
+    AstUnaryExpr,
 } from './astTypes';
 
 /**
@@ -149,8 +150,8 @@ export class TransformExtractor {
         }
 
         // Unary expression (-a, +a, NOT a)
-        if (expr.type === 'unary_expr') {
-            this.extractColumnsFromExpression(expr.expr as AstExpression, columns, tableAliases);
+        if (expr.type === 'unary_expr' || expr.type === 'lambda') {
+            this.extractColumnsFromExpression((expr as AstUnaryExpr).expr, columns, tableAliases);
             return;
         }
 

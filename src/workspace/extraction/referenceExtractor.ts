@@ -23,7 +23,7 @@ import type { SetOperationTree, StripSqlCommentsOptions } from '../../shared';
 import { selectMultiTableUpdateTargets } from '../../shared/dmlTargets';
 import { parseWorkspaceStatement, preprocessSqlForWorkspaceParsing } from '../parserConfig';
 import { collectBacktickIdentifiers } from '../../webview/parser/dialects/databricks';
-import { buildMergeSourceQuery, splitMergeStatement } from './mergeStatement';
+import { buildMergeSourceQuery, findMergeStart, splitMergeStatement } from './mergeStatement';
 import type { MergeStatementParts } from './mergeStatement';
 import { getIdentifierSemantics, getQualifiedKey } from '../identifiers';
 import { REFERENCE_SQL_RESERVED_WORDS, TERADATA_RESERVED_WORDS } from './constants';
@@ -323,7 +323,7 @@ export class ReferenceExtractor {
             // No node-sql-parser grammar parses MERGE (T-SQL misreads it as variable
             // assignments). Parse its sources as one SELECT instead; the target
             // comes from the statement-scoped MERGE pass below.
-            const mergeParts = splitMergeStatement(structuralStatement);
+            const mergeParts = splitMergeStatement(structuralStatement, this.getCommentMaskOptions());
             if (mergeParts && this.extractMergeSources(normalizedSql, start, end, mergeParts, filePath, dbDialect, references, stmtIndex)) {
                 structuredMergeStatements.add(stmtIndex);
                 continue;
@@ -2111,13 +2111,21 @@ export class ReferenceExtractor {
         });
         const targetRegex = new RegExp(
             `\\bMERGE(?:\\s+WITH\\s+SCHEMA\\s+EVOLUTION)?(?:\\s+INTO)?\\s+${qualifiedPattern}`,
-            'gi'
+            'iy'
         );
-        let match: RegExpExecArray | null;
-        while ((match = targetRegex.exec(searchableSql)) !== null) {
+        const sourceRegex = new RegExp(qualifiedPattern, 'iy');
+        for (let statementIndex = 0; statementIndex < statementBoundaries.length; statementIndex++) {
+            const start = statementBoundaries[statementIndex];
+            const statement = searchableSql.slice(start, statementBoundaries[statementIndex + 1]);
+            if (!/^\s*(?:MERGE|WITH)\b/i.test(statement) || !/\bMERGE\b/i.test(statement)) { continue; }
+            const masked = maskSqlCommentsPreservingPositions(statement, { ...this.getCommentMaskOptions(), maskQuotedText: true });
+            const mergeStart = findMergeStart(masked);
+            if (mergeStart === null) { continue; }
+            targetRegex.lastIndex = mergeStart;
+            const match = targetRegex.exec(statement);
+            if (!match) { continue; }
             const { rawName, rawSchema, rawCatalog } = parts(match);
             const tableName = this.unquoteIdentifier(rawName);
-            const statementIndex = this.getStatementIndex(statementBoundaries, match.index);
             references.push({
                 tableName,
                 schema: rawSchema ? this.unquoteIdentifier(rawSchema) : undefined,
@@ -2127,40 +2135,36 @@ export class ReferenceExtractor {
                 catalogQuoted: this.isQuotedIdentifier(rawCatalog),
                 referenceType: 'merge',
                 filePath,
-                lineNumber: this.getLineNumberAtIndex(searchableSql, match.index),
+                lineNumber: this.getLineNumberAtIndex(searchableSql, start + match.index),
                 context: 'MERGE INTO',
                 statementIndex,
             });
-        }
-
-        const usingRegex = new RegExp(
-            `\\bUSING\\s+${qualifiedPattern}`,
-            'gi'
-        );
-        while ((match = usingRegex.exec(searchableSql)) !== null) {
-            const statementIndex = this.getStatementIndex(statementBoundaries, match.index);
-            const statementStart = statementBoundaries[statementIndex] ?? 0;
-            if (structuredStatements.has(statementIndex)
-                || !/\bMERGE\b/i.test(searchableSql.slice(statementStart, match.index))) {
-                continue;
-            }
-            const { rawName, rawSchema, rawCatalog } = parts(match);
-            const tableName = this.unquoteIdentifier(rawName);
+            if (structuredStatements.has(statementIndex)) { continue; }
+            // Start after the target so USING inside a CTE or quoted target
+            // cannot be mistaken for this statement's source clause.
+            const using = /\bUSING\s+/i.exec(masked.slice(targetRegex.lastIndex));
+            if (!using) { continue; }
+            sourceRegex.lastIndex = targetRegex.lastIndex + using.index + using[0].trimEnd().length;
+            while (/\s/.test(statement[sourceRegex.lastIndex] ?? '')) { sourceRegex.lastIndex++; }
+            const sourceMatch = sourceRegex.exec(statement);
+            if (!sourceMatch) { continue; }
+            const { rawName: sourceName, rawSchema: sourceSchema, rawCatalog: sourceCatalog } = parts(sourceMatch);
+            const sourceTable = this.unquoteIdentifier(sourceName);
             // USING a CTE of the same statement reads the CTE, not a table.
-            if (!rawSchema && scopedCteNames.get(statementIndex)?.has(
-                this.getIdentifierIdentity(tableName, this.isQuotedIdentifier(rawName)))) {
+            if (!sourceSchema && scopedCteNames.get(statementIndex)?.has(
+                this.getIdentifierIdentity(sourceTable, this.isQuotedIdentifier(sourceName)))) {
                 continue;
             }
             references.push({
-                tableName,
-                schema: rawSchema ? this.unquoteIdentifier(rawSchema) : undefined,
-                catalog: rawCatalog ? this.unquoteIdentifier(rawCatalog) : undefined,
-                nameQuoted: this.isQuotedIdentifier(rawName),
-                schemaQuoted: this.isQuotedIdentifier(rawSchema),
-                catalogQuoted: this.isQuotedIdentifier(rawCatalog),
+                tableName: sourceTable,
+                schema: sourceSchema ? this.unquoteIdentifier(sourceSchema) : undefined,
+                catalog: sourceCatalog ? this.unquoteIdentifier(sourceCatalog) : undefined,
+                nameQuoted: this.isQuotedIdentifier(sourceName),
+                schemaQuoted: this.isQuotedIdentifier(sourceSchema),
+                catalogQuoted: this.isQuotedIdentifier(sourceCatalog),
                 referenceType: 'select',
                 filePath,
-                lineNumber: this.getLineNumberAtIndex(searchableSql, match.index),
+                lineNumber: this.getLineNumberAtIndex(searchableSql, start + sourceMatch.index),
                 context: 'MERGE USING',
                 statementIndex,
             });

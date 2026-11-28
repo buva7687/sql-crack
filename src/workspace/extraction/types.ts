@@ -92,6 +92,7 @@ export interface SchemaDefinition {
     filePath: string;
     lineNumber: number;
     sql: string;                // Original SQL statement
+    queryBacked?: boolean;      // Table created from a query via dialect-specific syntax
 
     // View-specific (for lineage tracking)
     sourceQuery?: QueryAnalysis;  // Parsed SELECT for views

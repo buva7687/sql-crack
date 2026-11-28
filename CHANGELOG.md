@@ -13,13 +13,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 - Preserve quoted MERGE source identities and navigate to the correct USING relation when CTEs read same-named tables.
-- Workspace: read MERGE sources with the full parser instead of the backup parser, so MERGE statements no longer count as "fallback-parsed". Tables read in a MERGE's leading CTEs, its USING subquery and its WHEN-clause subqueries are now found, and a CTE used as the USING source is no longer listed as a table.
+- Workspace: read MERGE sources with the full parser, including quoted names, leading CTEs and subqueries in USING and WHEN. MERGE statements handled by this path no longer produce fallback warnings. A column named `merge` no longer creates a false write.
 - Preserve identifiers named `variant` and comparison expressions when rewriting Databricks complex types.
 - Keep Databricks semi/anti joins and time-travel details attached to the correct query and relation, including embedded INSERT queries. Exclude right-side semi/anti columns and `SELECT * EXCEPT` columns from wildcard lineage.
 - Parse Databricks `DELETE` statements in SQL Flow. They fell back to a partial graph.
-- Trace unqualified backtick columns such as `` `order id` `` to their source table in Databricks column lineage and Workspace column lists. They showed as an unnamed expression with no source.
-- Show the tables read by Databricks `CACHE [LAZY] TABLE t [AS] SELECT ...` in SQL Flow and Workspace, and define the cached table in Workspace. The statement was shown as a session command with no tables. A plain `CACHE TABLE t` still is.
-- Stop listing lambda parameters such as `x` in `transform(items, x -> x.price)` as source columns in column lineage, Workspace transformations and indexing hints (Databricks, Snowflake, Athena).
+- Trace backtick column names in Databricks without treating a same-spelled string literal as a column. Preserve escaped quotes in column names.
+- Connect tables read by Databricks `CACHE [LAZY] TABLE t [AS] SELECT ...` to the cached table in Workspace Dependencies and Lineage. Navigate to the original CACHE statement. A plain `CACHE TABLE t` remains a session command.
+- Keep lambda parameters out of column lineage, Workspace transformations and indexing hints. Preserve real inputs inside lambda bodies, including Trino lambda expressions.
 - Keep Databricks semi and anti join types when a `REPLACE WHERE` predicate contains a subquery. They were shown as inner joins.
 - Parse Databricks `CREATE GLOBAL TEMPORARY VIEW`, and define global temporary views and tables in Workspace. `CREATE GLOBAL TEMPORARY TABLE` definitions in other dialects now navigate to their own line.
 - Show the target table of Databricks pipeline `APPLY CHANGES INTO target FROM source` as written, and its source as read, in SQL Flow and Workspace.
@@ -34,6 +34,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Show `WITH ... INSERT OVERWRITE` as an overwrite of its target in Databricks and Hive. Hive previously fell back to a partial result. A query that has to be approximated no longer lists its CTE names as source tables.
 - Read the target of `MERGE WITH SCHEMA EVOLUTION INTO`, and show the columns that a `LATERAL VIEW` generates on its table-function node.
 - Label query tabs for streaming tables, materialized views, `INSERT OVERWRITE` and `WITH ... INSERT` by their target table.
+- Preserve symbolic Databricks CREATE targets in Workspace and show typed timestamp literals and version parameters in time-travel details.
+- Keep quoted relation names distinct in qualified Snowflake star exclusions. Excluded columns remain eligible for dead-column hints when a later CTE contains a WHERE or JOIN.
+- Rebuild Workspace indexes on upgrade so unchanged SQL files pick up the revised analysis.
 
 ## [1.0.2] - 2026-11-24
 

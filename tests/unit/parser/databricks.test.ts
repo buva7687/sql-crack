@@ -77,7 +77,7 @@ describe('Databricks core SQL support', () => {
             + '-- keep `comment`\n/* outer /* inner `comment` */ `comment` */';
         const rewritten = preprocessDatabricksSyntax(sql, dialect);
 
-        expect(rewritten).toBe('SELECT \'keep `literal`\', "keep `double`", "a`b""c" FROM "Main"."Sales"."Orders" '
+        expect(rewritten).toBe('SELECT \'keep `literal`\', \'keep `double`\', "a`b""c" FROM "Main"."Sales"."Orders" '
             + '-- keep `comment`\n/* outer /* inner `comment` */ `comment` */');
         expect(preprocessDatabricksSyntax(sql, 'Hive')).toBeNull();
         expect(preprocessDatabricksSyntax("SELECT 'unterminated `literal`", dialect)).toBeNull();

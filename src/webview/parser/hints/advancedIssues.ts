@@ -312,7 +312,7 @@ function prepareSqlUsage(
         }
     }
 
-    const sqlLower = sql.toLowerCase();
+    const sqlLower = sqlWithoutStarModifiers.toLowerCase();
 
     const whereMatch = sqlLower.match(/\bwhere\b\s+(.+?)(?:\s+(?:order|group|having|limit)\s+by|\s+limit|\s*;|\s*$)/i);
     if (whereMatch) {

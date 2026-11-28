@@ -1,4 +1,5 @@
 import { ReferenceExtractor } from '../../../../src/workspace/extraction/referenceExtractor';
+import { SchemaExtractor } from '../../../../src/workspace/extraction/schemaExtractor';
 import { buildMergeSourceQuery, splitMergeStatement } from '../../../../src/workspace/extraction/mergeStatement';
 import type { SqlDialect } from '../../../../src/webview/types';
 import { getQualifiedKey } from '../../../../src/workspace/identifiers';
@@ -15,6 +16,23 @@ function summarize(sql: string, dialect: SqlDialect) {
 }
 
 describe('Workspace MERGE references', () => {
+    it('keeps schema warnings clear for a MERGE with delimiter-quoted keywords', () => {
+        const sql = 'WITH "update" AS (SELECT id FROM "source on hold") '
+            + 'MERGE INTO "using" t USING "update" s ON t.id = s.id WHEN MATCHED THEN DELETE';
+        expect(new SchemaExtractor().extractDefinitionsWithStatus(sql, 'merge.sql', 'Snowflake')).toEqual({
+            definitions: [], warnings: [],
+        });
+        const { refs, warnings } = summarize(sql, 'Snowflake');
+        expect(warnings).toEqual([]);
+        expect(refs).toEqual(['merge:using', 'select:source on hold']);
+    });
+
+    it('does not interpret a SELECT column named merge as a write', () => {
+        const { refs, warnings } = summarize('SELECT a.merge b FROM real_tbl a', 'PostgreSQL');
+        expect(warnings).toEqual([]);
+        expect(refs).toEqual(['select:real_tbl']);
+    });
+
     it('preserves the identity of a quoted named source', () => {
         const { warnings, references } = summarize(
             'MERGE INTO tgt USING "lowercase" s ON tgt.id = s.id WHEN MATCHED THEN DELETE;',

@@ -22,7 +22,7 @@ import { normalizeAdvancedLimit } from '../shared/limits';
 import { getQualifiedKey, IdentifierQualification, normalizeIdentifier } from './identifiers';
 import { logger } from '../logger';
 
-const INDEX_VERSION = 12; // Rebuild analyses with scoped CTEs and statement-level column mappings
+const INDEX_VERSION = 13; // Rebuild analyses with corrected MERGE, cache table and column lineage
 const DEFAULT_AUTO_INDEX_THRESHOLD = 50;
 const DEFAULT_CACHE_TTL_HOURS = 24;
 const DEFAULT_MAX_CACHE_BYTES = 4 * 1024 * 1024; // 4MB safety limit for workspaceState

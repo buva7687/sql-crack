@@ -1,3 +1,5 @@
+import { maskSqlCommentsPreservingPositions, type StripSqlCommentsOptions } from '../../shared';
+
 /**
  * Structural view of a MERGE statement, found on masked SQL (comments and
  * string literals replaced by spaces) so offsets match the original text.
@@ -49,29 +51,29 @@ function findTopLevel(masked: string, depths: number[], pattern: RegExp, from: n
     return null;
 }
 
-/**
- * Split `[WITH ...] MERGE [INTO] target [alias] USING source [alias] ON ... WHEN ...`.
- * Returns null for any other statement or a MERGE without a recognizable USING/ON.
- */
-export function splitMergeStatement(masked: string): MergeStatementParts | null {
-    const depths = depthMap(masked);
+/** Find the MERGE keyword in a statement with quoted text and comments masked. */
+export function findMergeStart(masked: string): number | null {
     const leading = /^\s*/.exec(masked)![0].length;
-    let mergeStart: number;
-    if (/^WITH\b/i.test(masked.slice(leading))) {
-        // The first top-level DML keyword after the CTE list must be MERGE.
-        const first = findTopLevel(masked, depths, DML_KEYWORD, leading);
-        if (!first || first[0].toUpperCase() !== 'MERGE') { return null; }
-        mergeStart = first.index;
-    } else if (/^MERGE\b/i.test(masked.slice(leading))) {
-        mergeStart = leading;
-    } else {
-        return null;
-    }
+    if (/^\s*MERGE\b/i.test(masked)) { return leading; }
+    if (!/^\s*WITH\b/i.test(masked) || !/\bMERGE\b/i.test(masked)) { return null; }
+    // The first top-level DML keyword after the CTE list must be MERGE.
+    const first = findTopLevel(masked, depthMap(masked), DML_KEYWORD, leading);
+    return first?.[0].toUpperCase() === 'MERGE' ? first.index : null;
+}
+
+/** Split a MERGE using offsets into its comment-masked input. */
+export function splitMergeStatement(sql: string, options?: StripSqlCommentsOptions): MergeStatementParts | null {
+    if (!/^\s*(?:WITH|MERGE)\b/i.test(sql) || !/\bMERGE\b/i.test(sql)) { return null; }
+    const masked = maskSqlCommentsPreservingPositions(sql, { ...options, maskQuotedText: true });
+    const mergeStart = findMergeStart(masked);
+    if (mergeStart === null) { return null; }
+    const depths = depthMap(masked);
+    const leading = /^\s*/.exec(sql)![0].length;
 
     const using = findTopLevel(masked, depths, /\bUSING\b/, mergeStart);
     if (!using) { return null; }
     let sourceStart = using.index + using[0].length;
-    while (/\s/.test(masked[sourceStart] ?? '')) { sourceStart++; }
+    while (/\s/.test(sql[sourceStart] ?? '')) { sourceStart++; }
     const sourceIsQuery = masked[sourceStart] === '(';
     const searchFrom = sourceIsQuery ? matchingParen(masked, sourceStart) : sourceStart;
     if (searchFrom < 0) { return null; }

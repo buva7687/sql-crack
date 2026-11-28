@@ -3,7 +3,7 @@
 import * as fs from 'fs';
 import { astifySql } from '../../shared';
 import { logger } from '../../logger';
-import { getStatementRelations } from '../statementRelations';
+import { getStatementRelations, isQueryBackedTable } from '../statementRelations';
 import {
     WorkspaceIndex,
     SchemaDefinition,
@@ -648,9 +648,7 @@ export class LineageBuilder implements LineageGraph {
         for (const def of analysis.definitions) {
             const tableKey = getDefinitionKey(def);
             const isView = def.type === 'view';
-            const isCtas = def.type === 'table'
-                && def.sql
-                && (/\bAS\s+(?:SELECT|\()/i.test(def.sql) || /^\s*(?:WITH[\s\S]+?)?SELECT[\s\S]+?\bINTO\b/i.test(def.sql));
+            const isCtas = isQueryBackedTable(def);
 
             if (!isView && !isCtas) {continue;}
 

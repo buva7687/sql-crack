@@ -26,6 +26,19 @@ function workspaceReferences(sql: string): string[] {
         .map(reference => `${reference.referenceType}:${[reference.schema, reference.tableName].filter(Boolean).join('.')}@${reference.lineNumber}`);
 }
 
+describe('Databricks time travel values', () => {
+    it.each([
+        ["TIMESTAMP AS OF TIMESTAMP '2026-01-01 00:00:00'", "TIMESTAMP '2026-01-01 00:00:00'"],
+        ['VERSION AS OF :ver', 'Version :ver'],
+        ['VERSION AS OF ${ver}', 'Version ${ver}'],
+    ])('preserves the history detail and the real alias for %s', (clause, detail) => {
+        const result = parse(`SELECT o.id FROM main.sales.orders ${clause} AS o`);
+        const table = result.nodes.find(node => node.type === 'table');
+        expect(table).toMatchObject({ label: 'orders', alias: 'o' });
+        expect(table?.details).toContain(`Time travel: ${detail}`);
+    });
+});
+
 describe('REPLACE WHERE with a subquery predicate', () => {
     it('keeps the join type of the inserted query', () => {
         const result = parse('INSERT INTO t REPLACE WHERE d IN (SELECT d FROM dates) '

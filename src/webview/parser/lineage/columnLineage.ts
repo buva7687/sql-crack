@@ -117,6 +117,10 @@ export function extractSourcesFromExpr(
     if (!expr) {return;}
     // `x` in `transform(items, x -> x.price)` is a lambda parameter, not a column.
     if (isLambdaParameterRef(expr)) {return;}
+    if (expr.type === 'lambda') {
+        extractSourcesFromExpr(expr.expr, sources, tableAliasMap, tableNodes, dialect);
+        return;
+    }
 
     // Direct column reference
     if (expr.type === 'column_ref' || expr.column) {

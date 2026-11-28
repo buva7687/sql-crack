@@ -33,6 +33,14 @@ describe('qualified star exclusions', () => {
         expect(lineage(`${CTES}SELECT * EXCLUDE (zz.id) FROM a JOIN b ON a.id = b.id`, 'Snowflake')
             .map(column => column.output)).toEqual(['*']);
     });
+
+    it('distinguishes case-sensitive Snowflake aliases inside an exclusion', () => {
+        const sql = `${CTES}SELECT * EXCLUDE ("a".id) FROM a "a" JOIN b "A" ON "a".id = "A".id`;
+        expect(lineage(sql, 'Snowflake')).toEqual([
+            { output: 'name', sources: ['a.name'] },
+            { output: 'id', sources: ['b.id'] },
+        ]);
+    });
 });
 
 function flatten(nodes: FlowNode[]): FlowNode[] {
@@ -80,5 +88,14 @@ describe('dead-column hints with qualified star exclusions', () => {
     it('applies a qualified exclusion through a relation alias', () => {
         const sql = `${SHAPES}SELECT * EXCLUDE (p.id) FROM a p JOIN b q ON p.name = q.x`;
         expect(deadColumnsByCte(sql, 'Snowflake')).toEqual({ a: ['id'] });
+    });
+
+    it.each([
+        ['Snowflake', 'EXCLUDE'], ['Databricks', 'EXCEPT'],
+    ] as const)('does not count an exclusion as a use after a downstream WHERE in %s', (dialect, keyword) => {
+        const sql = 'WITH a AS (SELECT sa.id, sa.name FROM src_a sa), '
+            + 'b AS (SELECT sb.x FROM src_b sb WHERE sb.x > 1) '
+            + `SELECT * ${keyword} (a.id) FROM a JOIN b ON a.name = b.x`;
+        expect(deadColumnsByCte(sql, dialect)).toEqual({ a: ['id'] });
     });
 });

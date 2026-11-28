@@ -15,6 +15,8 @@ import { parseWorkspaceStatement, preprocessSqlForWorkspaceParsing } from '../pa
 import { collectBacktickIdentifiers, collectDatabricksColumnTypes, restoreDatabricksAst } from '../../webview/parser/dialects/databricks';
 import { getIdentifierSemantics } from '../identifiers';
 import { SCHEMA_SQL_RESERVED_WORDS } from './constants';
+import { findMergeStart } from './mergeStatement';
+import { buildSegmentStarts } from '../../shared/textOffsets';
 
 const SQL_IDENTIFIER_PATTERN =
     '(?:"(?:[^"]|"")*"|`(?:[^`]|``)*`|\\[(?:[^\\]]|\\]\\])*\\]|[\\p{L}\\p{M}\\p{N}_$#@]+)';
@@ -144,19 +146,18 @@ export class SchemaExtractor {
         // Complex Databricks column types are parsed as JSON; restore them per statement.
         const databricksColumnTypes = dialect === 'Databricks' ? collectDatabricksColumnTypes(sql) : undefined;
         const backtickIdentifiers = dialect === 'Databricks' ? collectBacktickIdentifiers(sql) : undefined;
+        const originalStarts = dialect === 'Databricks' ? buildSegmentStarts(sourceViews.structuralSql, ';') : undefined;
         let fallbackDefinitions: SchemaDefinition[] | undefined;
-        const statementStarts = [0];
-        for (let index = 0; index < normalizedViews.structuralSql.length; index++) {
-            if (normalizedViews.structuralSql[index] === ';') {
-                statementStarts.push(index + 1);
-            }
-        }
+        const statementStarts = buildSegmentStarts(normalizedViews.structuralSql, ';');
 
         for (let statementIndex = 0; statementIndex < statementStarts.length; statementIndex++) {
             const start = statementStarts[statementIndex];
             const end = statementStarts[statementIndex + 1] ?? normalizedSql.length;
             const structuralStatement = normalizedViews.structuralSql.slice(start, end).replace(/;\s*$/, '');
             if (!structuralStatement.trim()) {continue;}
+            // MERGE has no schema definitions. The reference pass owns MERGE
+            // parsing and reports a warning if it needs to fall back.
+            if (findMergeStart(structuralStatement) !== null) {continue;}
 
             const definitionStart = definitions.length;
             try {
@@ -177,7 +178,10 @@ export class SchemaExtractor {
                             statementIndex,
                             sourceViews
                         );
-                        if (def) {definitions.push(def);}
+                        if (def) {
+                            this.restoreDatabricksDefinitionSource(def, stmt, sql, sourceViews, originalStarts, statementIndex);
+                            definitions.push(def);
+                        }
                     } else if (this.isCreateView(stmt)) {
                         const def = this.parseCreateView(
                             stmt,
@@ -186,7 +190,10 @@ export class SchemaExtractor {
                             statementIndex,
                             sourceViews
                         );
-                        if (def) {definitions.push(def);}
+                        if (def) {
+                            this.restoreDatabricksDefinitionSource(def, stmt, sql, sourceViews, originalStarts, statementIndex);
+                            definitions.push(def);
+                        }
                     }
                 }
             } catch (error) {
@@ -240,6 +247,30 @@ export class SchemaExtractor {
         }
 
         return { definitions, warnings };
+    }
+
+    private restoreDatabricksDefinitionSource(
+        definition: SchemaDefinition,
+        stmt: any,
+        sql: string,
+        sourceViews: SqlSearchViews,
+        originalStarts: number[] | undefined,
+        statementIndex: number,
+    ): void {
+        const start = originalStarts?.[statementIndex];
+        if (start === undefined) {return;}
+        const end = originalStarts?.[statementIndex + 1] ?? sql.length;
+        const source = sourceViews.searchableSql.slice(start, end);
+        const astIdentifier = this.extractTableName(stmt);
+        const isCache = /^\s*CACHE\s+(?:LAZY\s+)?TABLE\b/i.test(source);
+        const isDynamic = [astIdentifier.name, astIdentifier.schema, astIdentifier.catalog]
+            .some(part => part?.includes('${') || /^IDENTIFIER\s*\(/i.test(part ?? ''));
+        if (!isCache && !isDynamic) {return;}
+        if (isDynamic) {Object.assign(definition, astIdentifier);}
+        if (isCache) {definition.queryBacked = true;}
+        const sourceStart = start + source.search(/\S/);
+        definition.lineNumber = this.getLineNumberAtIndex(sql, sourceStart);
+        definition.sql = sql.slice(sourceStart, end).trimEnd();
     }
 
     private formatParserWarning(scope: string, error: unknown): string {

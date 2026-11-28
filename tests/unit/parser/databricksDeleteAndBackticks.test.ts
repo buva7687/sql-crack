@@ -76,9 +76,22 @@ describe('Databricks backtick column lineage', () => {
     it('still treats double-quoted text as a string literal', () => {
         expect(lineage(parse('SELECT "N/A" AS label, `id` FROM t WHERE region = "EU"'))).toEqual(['label<-', 'id<-t.id']);
     });
+
+    it('distinguishes a backtick column from a string with the same spelling', () => {
+        expect(lineage(parse('SELECT `EU` AS code, "EU" AS label, `a"b` FROM regions')))
+            .toEqual(['code<-regions.EU', 'label<-', 'a"b<-regions.a"b']);
+    });
 });
 
 describe('Databricks backtick columns in Workspace', () => {
+    it('keeps literals out of column references across statements', () => {
+        const { references } = new ReferenceExtractor().extractReferencesWithStatus(
+            'SELECT `EU` FROM regions; SELECT id FROM orders WHERE region = "EU";', 'queries.sql', 'Databricks'
+        );
+        expect(references.find(reference => reference.tableName === 'orders')?.columns?.map(column => column.columnName))
+            .toEqual(['id', 'region']);
+    });
+
     it('lists backtick columns read by a view', () => {
         const { references } = new ReferenceExtractor().extractReferencesWithStatus(
             "CREATE VIEW v AS SELECT `order id`, `name`, total FROM main.sales.orders WHERE `status` = 'x'",

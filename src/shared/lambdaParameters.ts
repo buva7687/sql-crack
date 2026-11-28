@@ -38,11 +38,11 @@ function plainName(value: unknown): string | undefined {
 
 /** Parameter names from the left side of `->`: `x` or `(x, y)`. */
 function lambdaParameters(left: any): string[] | null {
-    const items = left?.type === 'expr_list' && Array.isArray(left.value) ? left.value : [left];
+    const items = Array.isArray(left?.value) ? left.value : [left];
     const names: string[] = [];
     for (const item of items) {
-        if (item?.type !== 'column_ref' || item.table) { return null; }
-        const name = plainName(item.column);
+        if (!item || (item.type !== 'default' && (item.type !== 'column_ref' || item.table))) { return null; }
+        const name = plainName(item.type === 'column_ref' ? item.column : item);
         if (!name) { return null; }
         names.push(name.toLowerCase());
     }
@@ -72,9 +72,9 @@ function markReferences(node: any, parameters: ReadonlySet<string>, seen: Set<ob
         node.forEach(item => markReferences(item, parameters, seen));
         return;
     }
-    if (node.type === 'column_ref') {
-        const qualifier = plainName(node.table)?.toLowerCase();
-        const column = plainName(node.column)?.toLowerCase();
+    if (node.type === 'column_ref' || node.type === 'default') {
+        const qualifier = plainName(node.db ?? node.schema ?? node.table)?.toLowerCase();
+        const column = plainName(node.type === 'default' ? node : node.column)?.toLowerCase();
         if (qualifier ? parameters.has(qualifier) : column !== undefined && parameters.has(column)) {
             lambdaParameterRefs.add(node);
         }
@@ -90,7 +90,10 @@ export function annotateLambdaParameters(ast: unknown): void {
         if (!node || typeof node !== 'object' || seen.has(node)) { return; }
         seen.add(node);
         if (Array.isArray(node)) { node.forEach(visit); return; }
-        if (node.type === 'function' && HIGHER_ORDER_FUNCTIONS.has(functionName(node) ?? '')) {
+        if (node.type === 'lambda') {
+            const parameters = lambdaParameters(node.args);
+            if (parameters) { markReferences(node.expr, new Set(parameters), new Set()); }
+        } else if (node.type === 'function' && HIGHER_ORDER_FUNCTIONS.has(functionName(node) ?? '')) {
             const args = node.args?.value ?? node.args?.expr;
             for (const arg of Array.isArray(args) ? args : args ? [args] : []) {
                 const arrow = findLambdaArrow(arg);

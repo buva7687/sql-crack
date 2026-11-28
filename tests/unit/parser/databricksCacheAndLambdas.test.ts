@@ -99,4 +99,18 @@ describe('lambda parameters', () => {
             `${transformation.outputColumn}<-${transformation.inputColumns.map(column => column.columnName).join('+')}`))
             .toEqual(['id<-id', 'doubled<-items', 'kept<-items', 'total<-xs']);
     });
+
+    it.each([
+        ['Athena', 'filter(items, x -> x > 0)', ['items']],
+        ['Databricks', 'transform(items, x -> x.address.city)', ['items']],
+        ['Databricks', 'transform(items, `x` -> `x`.price)', ['items']],
+        ['Snowflake', 'transform(items, x -> x:a:b)', ['items']],
+        ['Trino', 'transform(items, x -> x + adjustment)', ['items', 'adjustment']],
+    ] as const)('keeps only real inputs for %s lambda %s', (dialect, expression, columns) => {
+        const sql = `SELECT ${expression} AS result FROM orders`;
+        expect(lineage(parse(sql, dialect))).toEqual([`result<-${columns.map(column => `orders.${column}`).join('+')}`]);
+        const { queries, warnings } = new ReferenceExtractor().extractReferencesWithStatus(sql, 'q.sql', dialect);
+        expect(warnings).toEqual([]);
+        expect(queries[0].transformations[0].inputColumns.map(column => column.columnName)).toEqual(columns);
+    });
 });
