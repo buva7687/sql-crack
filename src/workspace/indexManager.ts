@@ -22,7 +22,7 @@ import { normalizeAdvancedLimit } from '../shared/limits';
 import { getQualifiedKey, IdentifierQualification, normalizeIdentifier } from './identifiers';
 import { logger } from '../logger';
 
-const INDEX_VERSION = 13; // Rebuild analyses with corrected MERGE, cache table and column lineage
+const INDEX_VERSION = 14; // Rebuild analyses that could omit MERGE references inside blocks
 const DEFAULT_AUTO_INDEX_THRESHOLD = 50;
 const DEFAULT_CACHE_TTL_HOURS = 24;
 const DEFAULT_MAX_CACHE_BYTES = 4 * 1024 * 1024; // 4MB safety limit for workspaceState

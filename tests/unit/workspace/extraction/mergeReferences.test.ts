@@ -27,10 +27,41 @@ describe('Workspace MERGE references', () => {
         expect(refs).toEqual(['merge:using', 'select:source on hold']);
     });
 
-    it('does not interpret a SELECT column named merge as a write', () => {
-        const { refs, warnings } = summarize('SELECT a.merge b FROM real_tbl a', 'PostgreSQL');
+    it.each(['merge b', 'a.merge b'])('does not interpret SELECT %s as a write', column => {
+        const { refs, warnings } = summarize(`SELECT ${column} FROM real_tbl a`, 'PostgreSQL');
         expect(warnings).toEqual([]);
         expect(refs).toEqual(['select:real_tbl']);
+    });
+
+    it.each([
+        ['TransactSQL', 'CREATE PROCEDURE sync_orders AS\nBEGIN\n', '\nEND'],
+        ['Snowflake', 'BEGIN\n', '\nEND;'],
+        ['Oracle', 'BEGIN\n', '\nEND;'],
+        ['TransactSQL', 'IF 1 = 1\n', ''],
+        ['TransactSQL', 'SELECT id FROM earlier\n', ''],
+    ] as const)('extracts embedded MERGE references in %s after %j', (dialect, prefix, suffix) => {
+        const sql = `${prefix}MERGE INTO tgt t\nUSING src s ON t.id = s.id WHEN MATCHED THEN DELETE;${suffix}`;
+        const lineNumber = prefix.split('\n').length;
+        const { references } = summarize(sql, dialect);
+        expect(references.filter(ref => ref.context.startsWith('MERGE'))).toEqual([
+            expect.objectContaining({ referenceType: 'merge', tableName: 'tgt', lineNumber, statementIndex: 0 }),
+            expect.objectContaining({ referenceType: 'select', tableName: 'src', lineNumber: lineNumber + 1, statementIndex: 0 }),
+        ]);
+    });
+
+    it('keeps quoted names and offsets in a block with comments, literals and target hints', () => {
+        const sql = `BEGIN
+    PRINT 'MERGE INTO fake USING bad_src ON 1 = 1';
+    -- MERGE INTO another_fake USING bad_src ON 1 = 1
+    IF 1 = 1 MERGE [dbo].[order.target] WITH (INDEX(pk_orders)) AS t
+    USING /* source */ [staging].[raw orders] AS s
+    ON t.id = s.id WHEN MATCHED THEN DELETE;
+END`;
+        const { references } = summarize(sql, 'TransactSQL');
+        expect(references.filter(ref => ref.context.startsWith('MERGE'))).toEqual([
+            expect.objectContaining({ referenceType: 'merge', tableName: 'order.target', schema: 'dbo', nameQuoted: true, lineNumber: 4, statementIndex: 1 }),
+            expect.objectContaining({ referenceType: 'select', tableName: 'raw orders', schema: 'staging', nameQuoted: true, lineNumber: 5, statementIndex: 1 }),
+        ]);
     });
 
     it('preserves the identity of a quoted named source', () => {

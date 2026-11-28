@@ -356,8 +356,8 @@ export class ReferenceExtractor {
             }
         }
 
-        // MERGE targets always come from this masked, statement-scoped pass. Its
-        // USING sources come from here only when the structured pass above failed.
+        // The masked pass supplies MERGE targets and any USING sources the
+        // structured pass did not handle, including MERGE inside blocks.
         references.push(...this.extractMergeWithRegex(normalizedSql, filePath, structuredMergeStatements, scopedCteNames));
 
         const identifierSemantics = getIdentifierSemantics(dialect);
@@ -2113,16 +2113,41 @@ export class ReferenceExtractor {
             `\\bMERGE(?:\\s+WITH\\s+SCHEMA\\s+EVOLUTION)?(?:\\s+INTO)?\\s+${qualifiedPattern}`,
             'iy'
         );
+        const embeddedUsingRegex = new RegExp(`\\s+(?:(?:AS\\s+)?${REFERENCE_SQL_IDENTIFIER_PATTERN}\\s+)?USING\\b`, 'iy');
         const sourceRegex = new RegExp(qualifiedPattern, 'iy');
         for (let statementIndex = 0; statementIndex < statementBoundaries.length; statementIndex++) {
             const start = statementBoundaries[statementIndex];
             const statement = searchableSql.slice(start, statementBoundaries[statementIndex + 1]);
-            if (!/^\s*(?:MERGE|WITH)\b/i.test(statement) || !/\bMERGE\b/i.test(statement)) { continue; }
+            if (!/\bMERGE\b/i.test(statement)) { continue; }
             const masked = maskSqlCommentsPreservingPositions(statement, { ...this.getCommentMaskOptions(), maskQuotedText: true });
             const mergeStart = findMergeStart(masked);
-            if (mergeStart === null) { continue; }
-            targetRegex.lastIndex = mergeStart;
-            const match = targetRegex.exec(statement);
+            targetRegex.lastIndex = mergeStart ?? 0;
+            let match = mergeStart === null ? null : targetRegex.exec(statement);
+            let sourceOffset: number | undefined;
+            if (mergeStart === null) {
+                // A procedure body, IF branch or previous unterminated statement
+                // may precede MERGE. Require its USING header to distinguish it
+                // from a column named MERGE in the preceding SQL.
+                for (const keyword of masked.matchAll(/(?<![\w.$@:#])\bMERGE\b/gi)) {
+                    targetRegex.lastIndex = keyword.index;
+                    const candidate = targetRegex.exec(statement);
+                    if (!candidate) { continue; }
+                    const { rawName } = parts(candidate);
+                    if (!this.isQuotedIdentifier(rawName) && this.isReservedWord(rawName)) { continue; }
+                    let targetEnd = targetRegex.lastIndex;
+                    const hint = /^\s*WITH\s*\(/i.exec(masked.slice(targetEnd));
+                    if (hint) {
+                        const close = this.findMatchingParen(masked, targetEnd + hint[0].length - 1);
+                        if (close === -1) { continue; }
+                        targetEnd = close + 1;
+                    }
+                    embeddedUsingRegex.lastIndex = targetEnd;
+                    if (!embeddedUsingRegex.test(statement)) { continue; }
+                    match = candidate;
+                    sourceOffset = embeddedUsingRegex.lastIndex;
+                    break;
+                }
+            }
             if (!match) { continue; }
             const { rawName, rawSchema, rawCatalog } = parts(match);
             const tableName = this.unquoteIdentifier(rawName);
@@ -2142,9 +2167,12 @@ export class ReferenceExtractor {
             if (structuredStatements.has(statementIndex)) { continue; }
             // Start after the target so USING inside a CTE or quoted target
             // cannot be mistaken for this statement's source clause.
-            const using = /\bUSING\s+/i.exec(masked.slice(targetRegex.lastIndex));
-            if (!using) { continue; }
-            sourceRegex.lastIndex = targetRegex.lastIndex + using.index + using[0].trimEnd().length;
+            if (sourceOffset === undefined) {
+                const using = /\bUSING\s+/i.exec(masked.slice(targetRegex.lastIndex));
+                if (!using) { continue; }
+                sourceOffset = targetRegex.lastIndex + using.index + using[0].trimEnd().length;
+            }
+            sourceRegex.lastIndex = sourceOffset;
             while (/\s/.test(statement[sourceRegex.lastIndex] ?? '')) { sourceRegex.lastIndex++; }
             const sourceMatch = sourceRegex.exec(statement);
             if (!sourceMatch) { continue; }
