@@ -16,11 +16,30 @@ const HIGHER_ORDER_FUNCTIONS = new Set([
     'map_zip_with', 'array_sort', 'array_exists', 'array_forall', 'array_transform',
 ]);
 
+/**
+ * Dialects with `param -> body` lambdas. In PostgreSQL, MySQL, MariaDB,
+ * SQLite and Redshift `->` is a JSON operator, so `payload -> 'k'` inside
+ * `EXISTS (...)` is not a lambda.
+ */
+const LAMBDA_DIALECTS = new Set(['Databricks', 'Snowflake', 'Trino', 'Athena', 'Hive']);
+
 const lambdaParameterRefs = new WeakSet<object>();
 
-/** True when `node` is a lambda parameter or a reference to one, not a table column. */
+/**
+ * True when `node` is a lambda parameter or a reference to one, or another
+ * name that is not a table column (see {@link markNonTableColumnRef}).
+ */
 export function isLambdaParameterRef(node: unknown): boolean {
     return Boolean(node && typeof node === 'object' && lambdaParameterRefs.has(node));
+}
+
+/**
+ * Mark a column reference that names a generated value rather than a table
+ * column, such as a Databricks `LATERAL VIEW explode(xs) t AS x` output.
+ * Consumers that skip lambda parameters skip it too.
+ */
+export function markNonTableColumnRef(node: object): void {
+    lambdaParameterRefs.add(node);
 }
 
 function functionName(node: any): string | undefined {
@@ -56,8 +75,9 @@ function findLambdaArrow(arg: any): any {
         const node = queue[index];
         if (!node || typeof node !== 'object') { continue; }
         if (node.type === 'binary_expr' && node.operator === '->') { return node; }
-        // A nested call's lambda belongs to that call.
-        if (node.type === 'function' || node.type === 'aggr_func') { continue; }
+        // A nested call's lambda belongs to that call, and a subquery
+        // argument (`EXISTS (SELECT ...)`) has no lambda of this call.
+        if (node.type === 'function' || node.type === 'aggr_func' || node.type === 'select' || 'ast' in node) { continue; }
         for (const value of Object.values(node)) {
             if (value && typeof value === 'object') { queue.push(value); }
         }
@@ -83,8 +103,13 @@ function markReferences(node: any, parameters: ReadonlySet<string>, seen: Set<ob
     for (const value of Object.values(node)) { markReferences(value, parameters, seen); }
 }
 
-/** Mark lambda parameter references in every higher-order function call of `ast`. */
-export function annotateLambdaParameters(ast: unknown): void {
+/**
+ * Mark lambda parameter references in every higher-order function call of `ast`.
+ * `dialect` is a normalized dialect name; omit it when the caller already
+ * knows the SQL is from a dialect with lambdas.
+ */
+export function annotateLambdaParameters(ast: unknown, dialect?: string): void {
+    if (dialect !== undefined && !LAMBDA_DIALECTS.has(dialect)) { return; }
     const seen = new Set<object>();
     const visit = (node: any): void => {
         if (!node || typeof node !== 'object' || seen.has(node)) { return; }

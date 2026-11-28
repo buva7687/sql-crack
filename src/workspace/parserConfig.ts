@@ -1,7 +1,8 @@
 import type { SqlDialect as WebviewSqlDialect } from '../webview/types';
 import { maskStringsAndComments, preprocessForParsing } from '../webview/parser/dialects/preprocessing';
 import type { Parser } from 'node-sql-parser';
-import { blankDatabricksUtilityStatements, restoreBacktickColumns } from '../webview/parser/dialects/databricks';
+import { blankDatabricksUtilityStatements, markLateralViewColumns, restoreBacktickColumns } from '../webview/parser/dialects/databricks';
+import type { LateralViewColumns } from '../webview/parser/dialects/databricks';
 import { astifySql, prepareSqlAst } from '../shared/astUtils';
 
 export type SqlDialect = WebviewSqlDialect;
@@ -19,15 +20,19 @@ export function preprocessSqlForWorkspaceParsing(sql: string, dialect: SqlDialec
 /**
  * Parse one statement. `backtickIdentifiers` (Databricks) names the columns the
  * rewrite turned into `"name"`, which the proxy grammar reads as strings.
+ * `lateralViews` (Databricks) lists the columns LATERAL VIEW clauses generate,
+ * which the rewrite leaves looking like base-table columns.
  */
 export function parseWorkspaceStatement(
     parser: Parser,
     sql: string,
     database: string,
-    backtickIdentifiers?: ReadonlySet<string>
+    backtickIdentifiers?: ReadonlySet<string>,
+    lateralViews?: readonly LateralViewColumns[]
 ): ReturnType<Parser['astify']> {
     const ast = parseWorkspaceStatementAst(parser, sql, database);
     if (backtickIdentifiers?.size) { restoreBacktickColumns(ast, backtickIdentifiers); }
+    if (lateralViews?.length) { markLateralViewColumns(ast, lateralViews); }
     return ast;
 }
 
@@ -38,6 +43,16 @@ function parseWorkspaceStatementAst(parser: Parser, sql: string, database: strin
     } catch (originalError) {
         // Match structural tokens only; quoted names, comments and strings may contain AS/UNION.
         const masked = maskStringsAndComments(sql);
+        // The Snowflake grammar (also used for Databricks) rejects most DELETE
+        // statements. Retry with PostgreSQL, as SQL Flow does, but keep the
+        // original dialect's identifier semantics.
+        if (database === 'snowflake' && /^\s*DELETE\b/i.test(masked)) {
+            try {
+                return prepareSqlAst(astifySql(parser, sql, 'postgresql'), sql, database);
+            } catch {
+                throw originalError;
+            }
+        }
         if (!/^\s*CREATE\s+(?:OR\s+REPLACE\s+)?(?:(?:TEMP(?:ORARY)?|SECURE|RECURSIVE)\s+)*VIEW\b/i.test(masked)) {
             throw originalError;
         }

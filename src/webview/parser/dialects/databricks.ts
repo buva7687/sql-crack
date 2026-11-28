@@ -9,7 +9,7 @@
 
 import type { SqlDialect } from '../../types';
 import { getQueryScopeOffsets, visitQueryScopes } from '../../../shared';
-import { annotateLambdaParameters } from '../../../shared/lambdaParameters';
+import { annotateLambdaParameters, markNonTableColumnRef } from '../../../shared/lambdaParameters';
 import { getAstString, getFromItemIdentity, getTableName } from '../extractors';
 
 interface Rewrite {
@@ -785,6 +785,64 @@ export function collectDatabricksColumnTypes(sql: string): Array<Map<string, str
     return result;
 }
 
+/** Columns a `LATERAL VIEW ... alias AS col, ...` generates, keyed by its lowercase alias. */
+export interface LateralViewColumns { alias: string; columns: string[] }
+
+function normalizeLateralAlias(alias: string): string {
+    return alias.replace(/^[`"]|[`"]$/g, '').toLowerCase();
+}
+
+/** Every LATERAL VIEW in `sql` (a statement or a whole file) that names its columns. */
+export function collectLateralViewColumns(sql: string): LateralViewColumns[] {
+    return findLateralViews(sql, maskDatabricksSql(sql))
+        .filter(view => view.alias && view.columns.length > 0)
+        .map(view => ({ alias: normalizeLateralAlias(view.alias!), columns: view.columns.map(column => column.toLowerCase()) }));
+}
+
+/**
+ * The rewrite turns `LATERAL VIEW explode(xs) t AS x` into a join on a table
+ * function, so an unqualified `x` would resolve to the base table. Mark `x`
+ * and `t.x` as generated values, not table columns. Only views whose alias
+ * is a FROM item of this AST apply, so a file-wide list is safe per statement.
+ */
+export function markLateralViewColumns(ast: unknown, views: readonly LateralViewColumns[]): void {
+    if (views.length === 0) { return; }
+    const aliases = new Set(views.map(view => view.alias));
+    const present = new Set<string>();
+    const seen = new Set<unknown>();
+    const findAliases = (value: any): void => {
+        if (!value || typeof value !== 'object' || seen.has(value)) { return; }
+        seen.add(value);
+        if (Array.isArray(value)) { value.forEach(findAliases); return; }
+        if (Array.isArray(value.from)) {
+            for (const item of value.from) {
+                // The rewritten view is a table function, never a named table.
+                if (item?.expr?.type !== 'function' || item.table) { continue; }
+                const alias = normalizeLateralAlias(getAstString(item.as) ?? '');
+                if (aliases.has(alias)) { present.add(alias); }
+            }
+        }
+        Object.values(value).forEach(findAliases);
+    };
+    findAliases(ast);
+    if (present.size === 0) { return; }
+    const generated = new Set(views.filter(view => present.has(view.alias)).flatMap(view => view.columns.map(column => column.toLowerCase())));
+    const marked = new Set<unknown>();
+    const mark = (value: any): void => {
+        if (!value || typeof value !== 'object' || marked.has(value)) { return; }
+        marked.add(value);
+        if (Array.isArray(value)) { value.forEach(mark); return; }
+        if (value.type === 'column_ref') {
+            const table = getAstString(value.table)?.toLowerCase();
+            const column = (getAstString(value.column) ?? '').toLowerCase();
+            if (table ? present.has(normalizeLateralAlias(table)) : generated.has(column)) { markNonTableColumnRef(value); }
+            return;
+        }
+        Object.values(value).forEach(mark);
+    };
+    mark(ast);
+}
+
 /** Names written in backticks, as the proxy grammar reports them after the rewrite. */
 export function collectBacktickIdentifiers(sql: string): Set<string> {
     const names = new Set<string>();
@@ -931,6 +989,7 @@ export function restoreDatabricksAst(ast: unknown, annotations: DatabricksAnnota
             if (details.length) { item.databricksDetails = details; }
         }
     });
+    markLateralViewColumns(ast, annotations.lateralColumns);
     if (!annotations.columnTypes.size) { return; }
     const seen = new Set<unknown>();
     const visit = (value: any): void => {

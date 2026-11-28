@@ -78,7 +78,7 @@ const JOIN_KEYWORD_ALIAS = /^(?:CROSS|NATURAL)$/i;
 export function prepareSqlAst<T>(ast: T, sql: string, dialect: string): T {
     repairJoinKeywordAliases(ast, sql, dialect);
     annotateSqlIdentifiers(ast, sql, dialect);
-    annotateLambdaParameters(ast);
+    annotateLambdaParameters(ast, normalizeDialect(dialect));
     return ast;
 }
 

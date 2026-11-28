@@ -7,7 +7,7 @@ import {
     ColumnUsageContext
 } from './types';
 import { logger } from '../../logger';
-import { isLambdaParameterRef } from '../../shared';
+import { isLambdaParameterRef, unwrapIdentifierValue } from '../../shared';
 
 /**
  * Extracts column-level information from SQL queries
@@ -235,16 +235,8 @@ export class ColumnExtractor {
      */
     private extractColumnName(column: any): string {
         if (!column) {return '';}
-
-        if (column.column) {
-            return column.column;
-        }
-
-        if (column.value) {
-            return column.value;
-        }
-
-        return '';
+        // PostgreSQL-family grammars wrap the name: { expr: { type: 'default', value } }.
+        return unwrapIdentifierValue(column.column) ?? unwrapIdentifierValue(column.value) ?? '';
     }
 
     /**
@@ -308,10 +300,12 @@ export class ColumnExtractor {
         }
 
         if (expr.type === 'column_ref') {
-            if (expr.table && expr.column) {
-                return `${expr.table}.${expr.column}`;
+            const column = unwrapIdentifierValue(expr.column) ?? unwrapIdentifierValue(expr.value);
+            const table = unwrapIdentifierValue(expr.table);
+            if (table && column) {
+                return `${table}.${column}`;
             }
-            return expr.column || expr.value || 'column';
+            return column || 'column';
         }
 
         if (expr.type === 'star') {

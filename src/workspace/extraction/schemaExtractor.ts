@@ -158,6 +158,8 @@ export class SchemaExtractor {
             // MERGE has no schema definitions. The reference pass owns MERGE
             // parsing and reports a warning if it needs to fall back.
             if (findMergeStart(structuralStatement) !== null) {continue;}
+            // Databricks COPY INTO loads files into an existing table and defines nothing.
+            if (dialect === 'Databricks' && /^\s*COPY\s+INTO\b/i.test(structuralStatement)) {continue;}
 
             const definitionStart = definitions.length;
             try {
