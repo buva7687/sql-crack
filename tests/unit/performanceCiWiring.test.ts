@@ -50,22 +50,22 @@ describe('performance CI wiring', () => {
         );
 
         const auditIndex = releaseWorkflowSource.indexOf('npm run audit:prod');
-        const packageIndex = releaseWorkflowSource.indexOf('@vscode/vsce@3.9.2 package');
-        const publishIndex = releaseWorkflowSource.indexOf('@vscode/vsce@3.9.2 publish');
+        const packageIndex = releaseWorkflowSource.indexOf('node_modules/.bin/vsce" package');
+        const publishIndex = releaseWorkflowSource.indexOf('node_modules/.bin/vsce" publish');
 
         expect(auditIndex).toBeGreaterThan(-1);
         expect(packageIndex).toBeGreaterThan(auditIndex);
         expect(publishIndex).toBeGreaterThan(auditIndex);
     });
 
-    it('serializes release attempts and tags before external registry publishes', () => {
+    it('serializes release attempts and requires the GitHub release for automated publishing', () => {
         const concurrencyIndex = releaseWorkflowSource.indexOf('concurrency:');
         const releaseGroupIndex = releaseWorkflowSource.indexOf('group: release-${{ github.workflow }}');
         const cancelInProgressIndex = releaseWorkflowSource.indexOf('cancel-in-progress: false');
-        const packageVsixIndex = releaseWorkflowSource.indexOf('@vscode/vsce@3.9.2 package');
-        const githubReleaseIndex = releaseWorkflowSource.indexOf('uses: softprops/action-gh-release@v2');
-        const marketplacePublishIndex = releaseWorkflowSource.indexOf('@vscode/vsce@3.9.2 publish');
-        const openVsxPublishIndex = releaseWorkflowSource.indexOf('ovsx@1.2.0 publish');
+        const packageVsixIndex = releaseWorkflowSource.indexOf('node_modules/.bin/vsce" package');
+        const githubReleaseIndex = releaseWorkflowSource.indexOf('uses: softprops/action-gh-release@');
+        const marketplacePublishIndex = releaseWorkflowSource.indexOf('node_modules/.bin/vsce" publish');
+        const openVsxPublishIndex = releaseWorkflowSource.indexOf('node_modules/.bin/ovsx" publish');
 
         expect(concurrencyIndex).toBeGreaterThan(-1);
         expect(releaseGroupIndex).toBeGreaterThan(concurrencyIndex);
@@ -74,6 +74,7 @@ describe('performance CI wiring', () => {
         expect(githubReleaseIndex).toBeGreaterThan(packageVsixIndex);
         expect(marketplacePublishIndex).toBeGreaterThan(githubReleaseIndex);
         expect(openVsxPublishIndex).toBeGreaterThan(githubReleaseIndex);
+        expect(releaseWorkflowSource.match(/needs\.release\.result == 'success'/g)).toHaveLength(2);
     });
 
     it('supports targeted publication retries from the exact existing tag', () => {
@@ -88,7 +89,7 @@ describe('performance CI wiring', () => {
         expect(releaseWorkflowSource).toContain('checkout_ref=refs/tags/v$VERSION');
         expect(releaseWorkflowSource).toContain('ref: ${{ needs.check.outputs.checkout_ref }}');
         expect(releaseWorkflowSource).toContain('does not match requested release $VERSION');
-        expect(releaseWorkflowSource).toContain("env.RELEASE_MODE == 'github-release'");
+        expect(releaseWorkflowSource).toContain("needs.check.outputs.release_mode == 'github-release'");
         expect(releaseWorkflowSource).toContain("env.RELEASE_MODE == 'vscode-marketplace'");
         expect(releaseWorkflowSource).toContain("env.RELEASE_MODE == 'open-vsx'");
     });
@@ -99,9 +100,9 @@ describe('performance CI wiring', () => {
         expect(releaseWorkflowSource).toContain('RELEASE_CHANNEL: ${{ needs.check.outputs.release_channel }}');
         expect(releaseWorkflowSource).toContain('PRERELEASE_ARGS+=(--pre-release)');
         expect(releaseWorkflowSource).toContain("prerelease: ${{ env.RELEASE_CHANNEL == 'pre-release' }}");
-        expect(releaseWorkflowSource).toContain('@vscode/vsce@3.9.2 package');
-        expect(releaseWorkflowSource).toContain('@vscode/vsce@3.9.2 publish');
-        expect(releaseWorkflowSource).toContain('ovsx@1.2.0 publish');
+        expect(releaseWorkflowSource).toContain('node_modules/.bin/vsce" package');
+        expect(releaseWorkflowSource).toContain('node_modules/.bin/vsce" publish');
+        expect(releaseWorkflowSource).toContain('node_modules/.bin/ovsx" publish');
         expect(releaseWorkflowSource).toContain('node-version: 22.x');
         expect(testWorkflowSource).toContain('node-version: [20.x, 22.x]');
         expect(testWorkflowSource).not.toContain('18.x');

@@ -9,10 +9,35 @@
  * to the generic regex fallback parser.
  */
 
-import { parseSql } from '../../../src/webview/sqlParser';
+import { parseSql, parseSqlBatch } from '../../../src/webview/sqlParser';
 import type { SqlDialect } from '../../../src/webview/types/parser';
 
 describe('Item #3: MERGE Statement Visualization', () => {
+    it.each(['Databricks', 'PostgreSQL'] as const)('keeps a MERGE string literal inside SELECT in %s', dialect => {
+        const { queries: [result] } = parseSqlBatch("SELECT 'Run MERGE INTO target_table now' AS msg, id FROM orders", dialect);
+        expect(result.nodes.some(node => node.operationType === 'MERGE')).toBe(false);
+        expect(result.columnLineage.find(column => column.outputColumn === 'id')?.sources).toEqual([
+            expect.objectContaining({ table: 'orders', column: 'id' }),
+        ]);
+    });
+
+    it('reads the real USING source after a CTE with JOIN USING', () => {
+        const result = parseSql(`WITH staged AS (SELECT orders.id FROM orders JOIN items USING (id))
+            MERGE INTO tgt t USING staged s ON t.id = s.id WHEN MATCHED THEN DELETE`, 'Snowflake');
+        const source = result.nodes.find(node => node.label === 'staged');
+        expect(result.edges).toContainEqual(expect.objectContaining({ source: source?.id, clauseType: 'merge_source' }));
+    });
+
+    it('reads MERGE actions and predicate without interpreting SQL inside values', () => {
+        const result = parseSql(`MERGE INTO tgt t USING src s
+            ON t.label = 'USING  on when matched' AND t.id = s.id
+            WHEN MATCHED THEN UPDATE SET label = CASE WHEN matched THEN 'WHEN NOT MATCHED THEN DELETE, bogus = 1' ELSE label END, amount = s.amount
+            WHEN NOT MATCHED THEN INSERT ("extra,col", id) VALUES ('INSERT (wrong)', s.id)`, 'Snowflake');
+        expect(result.nodes.find(node => node.label === 'MERGE INTO tgt')?.description).toBe(
+            'MATCHED -> UPDATE | NOT MATCHED -> INSERT | SET: label, amount | INSERT: "extra,col", id | ON: t.label = \'USING  on when matched\' AND t.id = s.id'
+        );
+    });
+
     describe('Standard MERGE Statement', () => {
         it('should visualize MERGE with source and target tables', () => {
             const sql = `

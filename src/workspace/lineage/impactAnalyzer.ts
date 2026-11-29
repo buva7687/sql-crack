@@ -2,6 +2,7 @@
 
 import { ColumnLineageEdge, LineageGraph, LineageNode } from './types';
 import { FlowAnalyzer } from './flowAnalyzer';
+import { traceColumnFlow } from './columnFlow';
 import { getColumnKey, normalizeIdentifier, parseQualifiedKey, splitLastQualifiedKeyComponent } from '../identifiers';
 
 /**
@@ -322,21 +323,13 @@ export class ImpactAnalyzer {
         }
 
         // Get all downstream nodes
-        const downstream = this.flowAnalyzer.getDownstream(columnId, {
-            excludeExternal: true
-        });
+        const downstream = traceColumnFlow(this.graph, columnId, 'downstream');
 
         const directImpacts: ImpactItem[] = [];
         const transitiveImpacts: ImpactItem[] = [];
-        const directTargetIds = new Set<string>();
-        for (const edge of this.graph.edges) {
-            if (edge.sourceId === columnId) {
-                directTargetIds.add(edge.targetId);
-            }
-        }
 
         for (const depNode of downstream.nodes) {
-            const isDirect = directTargetIds.has(depNode.id);
+            const isDirect = downstream.distances.get(depNode.id) === 1;
 
             const resolved = this.resolveImpactLocation(depNode);
             const impactItem: ImpactItem = {

@@ -12,6 +12,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Automatic detection of Databricks SQL, and a hint to switch to Databricks when its syntax appears under another dialect.
 
 ### Fixed
+- SQL Flow: Keep MERGE keywords inside literals and CTEs from changing the statement, source, or action shown in the graph.
+- Workspace Impact: Return to a fresh form and follow direct and transitive column dependencies.
 - Preserve quoted MERGE source identities and navigate to the correct USING relation when CTEs read same-named tables.
 - Workspace: read MERGE sources with the full parser, including quoted names, leading CTEs and subqueries in USING and WHEN. MERGE statements handled by this path no longer produce fallback warnings. A column named `merge` no longer creates a false write.
 - Preserve identifiers named `variant` and comparison expressions when rewriting Databricks complex types.

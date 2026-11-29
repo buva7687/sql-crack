@@ -16,6 +16,8 @@ jest.mock('fs', () => ({
 import * as fs from 'fs';
 import * as path from 'path';
 import { LineageBuilder } from '../../../../src/workspace/lineage/lineageBuilder';
+import { FlowAnalyzer } from '../../../../src/workspace/lineage/flowAnalyzer';
+import { ImpactAnalyzer } from '../../../../src/workspace/lineage/impactAnalyzer';
 import { getQualifiedKey } from '../../../../src/workspace/identifiers';
 import { logger } from '../../../../src/logger';
 import { SchemaExtractor } from '../../../../src/workspace/extraction/schemaExtractor';
@@ -114,6 +116,30 @@ function makeFileAnalysis(
 // --- Tests ---
 
 describe('LineageBuilder', () => {
+    it.each([
+        ['', 2],
+        ['INSERT INTO orders (amount) SELECT amount FROM report;', 3],
+    ] as const)('uses extracted column edges for impact and lineage with optional cycle %j', (insert, edgeCount) => {
+        const filePath = '/impact-chain.sql';
+        const sql = `CREATE TABLE orders (amount INT);
+            CREATE VIEW staged AS SELECT amount FROM orders;
+            CREATE VIEW report AS SELECT amount FROM staged;
+            ${insert}`;
+        const dialect = 'PostgreSQL';
+        const definitions = new SchemaExtractor().extractDefinitions(sql, filePath, dialect);
+        const { references, queries } = new ReferenceExtractor().extractReferencesWithStatus(sql, filePath, dialect);
+        const files = new Map([[filePath, makeFileAnalysis(filePath, definitions, references, queries)]]);
+        const builder = new LineageBuilder({ includeExternal: true, includeColumns: true, dialect });
+        const graph = builder.buildFromIndex(makeIndex(definitions, files));
+        const report = new ImpactAnalyzer(graph, new FlowAnalyzer(graph)).analyzeColumnChange('orders', 'amount', 'drop');
+        expect(report.directImpacts.map(impact => impact.node.id)).toEqual(['column:staged.amount']);
+        expect(report.transitiveImpacts.map(impact => impact.node.id)).toEqual(['column:report.amount']);
+
+        const [upstream] = builder.getColumnLineage('view:report', 'amount');
+        expect(upstream.nodes.map(node => node.id)).toEqual(['column:report.amount', 'column:staged.amount', 'column:orders.amount']);
+        expect(upstream.edges).toHaveLength(edgeCount);
+    });
+
     it('keeps repeated CTE names independent across statements on one line', () => {
         const filePath = '/same-line.sql';
         const sql = 'CREATE TABLE a (id INT); CREATE TABLE b (id INT); CREATE VIEW va AS WITH x AS (SELECT id FROM a) SELECT id FROM x; CREATE VIEW vb AS WITH x AS (SELECT id FROM b) SELECT id FROM x;';

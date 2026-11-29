@@ -19,6 +19,7 @@ import {
     quotedStringAllowsBackslashEscapes,
 } from '../../shared/stringUtils';
 import { buildSegmentStarts, countStartsAtOrBefore } from '../../shared/textOffsets';
+import { traceColumnFlow } from './columnFlow';
 import {
     LineageNode,
     LineageEdge,
@@ -1113,22 +1114,6 @@ export class LineageBuilder implements LineageGraph {
         return this.outgoingEdgesByNodeId.get(nodeId) || [];
     }
 
-    private collectIncomingEdges(nodeIds: Set<string>): LineageEdge[] {
-        const collected: LineageEdge[] = [];
-        for (const nodeId of nodeIds) {
-            collected.push(...this.getIncomingEdges(nodeId));
-        }
-        return collected;
-    }
-
-    private collectOutgoingEdges(nodeIds: Set<string>): LineageEdge[] {
-        const collected: LineageEdge[] = [];
-        for (const nodeId of nodeIds) {
-            collected.push(...this.getOutgoingEdges(nodeId));
-        }
-        return collected;
-    }
-
     private collectDirectionalNodes(nodeId: string, direction: 'upstream' | 'downstream', depth: number): LineageNode[] {
         type TraversalFrame = {
             currentId: string;
@@ -1212,28 +1197,11 @@ export class LineageBuilder implements LineageGraph {
 
         if (!columnNode) {return [];}
 
-        // Get upstream lineage
-        const upstreamNodes = this.getUpstream(columnId, -1);
-        const upstreamNodeIds = new Set<string>([columnId, ...upstreamNodes.map(node => node.id)]);
-        const upstreamEdges = this.collectIncomingEdges(upstreamNodeIds);
-
-        // Get downstream lineage
-        const downstreamNodes = this.getDownstream(columnId, -1);
-        const downstreamNodeIds = new Set<string>([columnId, ...downstreamNodes.map(node => node.id)]);
-        const downstreamEdges = this.collectOutgoingEdges(downstreamNodeIds);
-
-        return [
-            {
-                nodes: [columnNode, ...upstreamNodes],
-                edges: upstreamEdges,
-                depth: upstreamNodes.length
-            },
-            {
-                nodes: [columnNode, ...downstreamNodes],
-                edges: downstreamEdges,
-                depth: downstreamNodes.length
-            }
-        ];
+        const graph = { nodes: this.nodes, edges: this.edges, columnEdges: this.columnEdges };
+        return (['upstream', 'downstream'] as const).map(direction => {
+            const { nodes, edges, depth } = traceColumnFlow(graph, columnId, direction);
+            return { nodes: [columnNode, ...nodes], edges, depth };
+        });
     }
 
     /**

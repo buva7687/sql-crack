@@ -62,7 +62,7 @@ export type WorkspaceWebviewMessage =
     | { command: 'visualizeFile'; filePath: string }
     // Lineage view switching
     | { command: 'switchToLineageView'; requestId?: WorkspaceRequestId }
-    | { command: 'switchToImpactView'; requestId?: WorkspaceRequestId }
+    | { command: 'switchToImpactView'; resetForm?: boolean; requestId?: WorkspaceRequestId }
     // Lineage analysis
     | { command: 'getLineage'; nodeId: string; direction: 'upstream' | 'downstream' | 'both'; depth?: number; requestId?: WorkspaceRequestId }
     | { command: 'analyzeImpact'; type: 'table' | 'view' | 'column'; name: string; tableName?: string; nodeId?: string; changeType?: 'modify' | 'rename' | 'drop' | 'addColumn'; requestId?: WorkspaceRequestId }

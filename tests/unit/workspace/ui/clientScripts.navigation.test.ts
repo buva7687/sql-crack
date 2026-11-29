@@ -251,7 +251,7 @@ describe('workspace clientScripts navigation context', () => {
         expect(script).toContain("} else if (lineageDetailView && currentViewMode === 'impact') {");
         expect(script).toContain("Back to Impact");
         expect(script).toContain("function restoreWorkspaceViewRoot(view = currentViewMode)");
-        expect(script).toContain("command: targetView === 'lineage' ? 'switchToLineageView' : 'switchToImpactView'");
+        expect(script).toContain("command: 'switchToImpactView', resetForm: true");
     });
 
     it('keeps main lineage filtering on direct matches instead of fuzzy subsequence matches', () => {

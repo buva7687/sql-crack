@@ -47,7 +47,7 @@ jobs:
       checkout_ref: ${{ steps.check.outputs.checkout_ref }}
     steps:
       - name: Checkout code
-        uses: actions/checkout@v4
+        uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
         with:
           persist-credentials: false
           fetch-depth: 0
@@ -108,8 +108,38 @@ jobs:
           fi
           echo "release_channel=$RELEASE_CHANNEL" >> "$GITHUB_OUTPUT"
 
-  build:
+  release-tools:
     needs: check
+    if: needs.check.outputs.should_release == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      # Use the workflow's lockfile even when rebuilding an older release tag.
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
+        with:
+          persist-credentials: false
+          ref: ${{ github.sha }}
+          sparse-checkout: .github/release-tools
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: 22.x
+          cache: npm
+          cache-dependency-path: .github/release-tools/package-lock.json
+      - name: Install and archive locked publishing tools
+        working-directory: .github/release-tools
+        run: |
+          set -euo pipefail
+          npm ci --ignore-scripts --no-audit
+          npm audit --audit-level=moderate
+          tar -czf "$RUNNER_TEMP/release-tools.tar.gz" node_modules
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: release-tools
+          path: ${{ runner.temp }}/release-tools.tar.gz
+          if-no-files-found: error
+
+  build:
+    needs: [check, release-tools]
     if: needs.check.outputs.should_release == 'true'
     runs-on: ubuntu-latest
     permissions:
@@ -123,14 +153,14 @@ jobs:
 
     steps:
       - name: Checkout code
-        uses: actions/checkout@v4
+        uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
         with:
           persist-credentials: false
           fetch-depth: 0
           ref: ${{ needs.check.outputs.checkout_ref }}
 
       - name: Setup Node.js
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
           node-version: 22.x
           cache: "npm"
@@ -185,6 +215,14 @@ jobs:
       - name: Run performance gate
         run: npm run test:perf
 
+      - name: Download locked release tools
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: release-tools
+          path: ${{ runner.temp }}/release-tools
+      - name: Extract locked release tools
+        run: tar -xzf "$RUNNER_TEMP/release-tools/release-tools.tar.gz" -C "$RUNNER_TEMP/release-tools"
+
       # The prepublish hook performs the production build and records stats.
       - name: Package VSIX
         run: |
@@ -193,12 +231,12 @@ jobs:
           if [[ "$RELEASE_CHANNEL" == "pre-release" ]]; then
             PRERELEASE_ARGS+=(--pre-release)
           fi
-          npx --yes @vscode/vsce@3.9.2 package "${PRERELEASE_ARGS[@]}" --no-dependencies --out "sql-crack-${TAG_NAME}.vsix"
+          "$RUNNER_TEMP/release-tools/node_modules/.bin/vsce" package "${PRERELEASE_ARGS[@]}" --no-dependencies --out "sql-crack-${TAG_NAME}.vsix"
 
       - name: Verify third-party notices
         run: npm run notices && git diff --exit-code -- THIRD_PARTY_NOTICES.txt
 
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: release-vsix
           path: sql-crack-${{ env.TAG_NAME }}.vsix
@@ -206,27 +244,20 @@ jobs:
 
   release:
     needs: [check, build]
-    if: needs.check.outputs.should_release == 'true'
+    if: needs.check.outputs.release_mode == 'full-release' || needs.check.outputs.release_mode == 'github-release'
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     permissions:
       contents: write
     env:
-      VERSION: ${{ needs.check.outputs.version }}
       TAG_NAME: v${{ needs.check.outputs.version }}
       RELEASE_CHANNEL: ${{ needs.check.outputs.release_channel }}
-      RELEASE_MODE: ${{ needs.check.outputs.release_mode }}
-      HAS_VSCE_PAT: ${{ secrets.VSCE_PAT != '' }}
-      HAS_OVSX_PAT: ${{ secrets.OVSX_PAT != '' }}
     steps:
-      - uses: actions/setup-node@v4
-        with:
-          node-version: 22.x
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
         with:
           name: release-vsix
       - name: Create GitHub release and tag
-        if: ${{ env.RELEASE_MODE == 'full-release' || env.RELEASE_MODE == 'github-release' }}
-        uses: softprops/action-gh-release@v2
+        uses: softprops/action-gh-release@efb35369e0ad2afab669f228072c1b0d510eae64 # v3.0.3
         with:
           tag_name: ${{ env.TAG_NAME }}
           target_commitish: ${{ needs.check.outputs.checkout_ref }}
@@ -235,46 +266,118 @@ jobs:
           generate_release_notes: true
           prerelease: ${{ env.RELEASE_CHANNEL == 'pre-release' }}
 
-      - name: Publish to VS Code Marketplace
-        env:
-          VSCE_PAT: ${{ secrets.VSCE_PAT }}
-        if: ${{ (env.RELEASE_MODE == 'full-release' || env.RELEASE_MODE == 'vscode-marketplace') && env.HAS_VSCE_PAT == 'true' }}
-        run: |
-          set -euo pipefail
-          PRERELEASE_ARGS=()
-          if [[ "$RELEASE_CHANNEL" == "pre-release" ]]; then
-            PRERELEASE_ARGS+=(--pre-release)
-          fi
-          npx --yes @vscode/vsce@3.9.2 publish "${PRERELEASE_ARGS[@]}" --packagePath "sql-crack-${TAG_NAME}.vsix"
-
-      - name: Skip VS Code Marketplace publish
-        if: ${{ env.RELEASE_MODE == 'full-release' && env.HAS_VSCE_PAT != 'true' }}
+  vscode-marketplace:
+    needs: [check, build, release]
+    if: >-
+      ${{ !cancelled() && needs.build.result == 'success' &&
+      (needs.check.outputs.release_mode == 'vscode-marketplace' ||
+       (needs.check.outputs.release_mode == 'full-release' && needs.release.result == 'success')) }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    env:
+      TAG_NAME: v${{ needs.check.outputs.version }}
+      RELEASE_CHANNEL: ${{ needs.check.outputs.release_channel }}
+      RELEASE_MODE: ${{ needs.check.outputs.release_mode }}
+      HAS_TOKEN: ${{ secrets.VSCE_PAT != '' }}
+    steps:
+      - name: Skip VS Code Marketplace publish without a token
+        if: env.RELEASE_MODE == 'full-release' && env.HAS_TOKEN != 'true'
         run: echo "VSCE_PAT not configured; skipping VS Code Marketplace publish."
 
       - name: Require VS Code Marketplace token for targeted retry
-        if: ${{ env.RELEASE_MODE == 'vscode-marketplace' && env.HAS_VSCE_PAT != 'true' }}
+        if: env.RELEASE_MODE == 'vscode-marketplace' && env.HAS_TOKEN != 'true'
         run: |
           echo "VSCE_PAT is required for a VS Code Marketplace retry." >&2
           exit 1
 
-      - name: Publish to Open VSX
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        if: env.HAS_TOKEN == 'true'
+        with:
+          node-version: 22.x
+
+      - name: Download locked release tools
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        if: env.HAS_TOKEN == 'true'
+        with:
+          name: release-tools
+          path: ${{ runner.temp }}/release-tools
+      - name: Extract locked release tools
+        if: env.HAS_TOKEN == 'true'
+        run: tar -xzf "$RUNNER_TEMP/release-tools/release-tools.tar.gz" -C "$RUNNER_TEMP/release-tools"
+
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        if: env.HAS_TOKEN == 'true'
+        with:
+          name: release-vsix
+
+      - name: Publish to VS Code Marketplace
+        if: env.HAS_TOKEN == 'true'
         env:
-          OVSX_PAT: ${{ secrets.OVSX_PAT }}
-        if: ${{ (env.RELEASE_MODE == 'full-release' || env.RELEASE_MODE == 'open-vsx') && env.HAS_OVSX_PAT == 'true' }}
+          VSCE_PAT: ${{ secrets.VSCE_PAT }}
         run: |
           set -euo pipefail
           PRERELEASE_ARGS=()
           if [[ "$RELEASE_CHANNEL" == "pre-release" ]]; then
             PRERELEASE_ARGS+=(--pre-release)
           fi
-          npx --yes ovsx@1.2.0 publish "sql-crack-${TAG_NAME}.vsix" "${PRERELEASE_ARGS[@]}"
+          "$RUNNER_TEMP/release-tools/node_modules/.bin/vsce" publish "${PRERELEASE_ARGS[@]}" --packagePath "sql-crack-${TAG_NAME}.vsix"
 
-      - name: Skip Open VSX publish
-        if: ${{ env.RELEASE_MODE == 'full-release' && env.HAS_OVSX_PAT != 'true' }}
+  open-vsx:
+    needs: [check, build, release]
+    if: >-
+      ${{ !cancelled() && needs.build.result == 'success' &&
+      (needs.check.outputs.release_mode == 'open-vsx' ||
+       (needs.check.outputs.release_mode == 'full-release' && needs.release.result == 'success')) }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    env:
+      TAG_NAME: v${{ needs.check.outputs.version }}
+      RELEASE_CHANNEL: ${{ needs.check.outputs.release_channel }}
+      RELEASE_MODE: ${{ needs.check.outputs.release_mode }}
+      HAS_TOKEN: ${{ secrets.OVSX_PAT != '' }}
+    steps:
+      - name: Skip Open VSX publish without a token
+        if: env.RELEASE_MODE == 'full-release' && env.HAS_TOKEN != 'true'
         run: echo "OVSX_PAT not configured; skipping Open VSX publish."
 
       - name: Require Open VSX token for targeted retry
-        if: ${{ env.RELEASE_MODE == 'open-vsx' && env.HAS_OVSX_PAT != 'true' }}
+        if: env.RELEASE_MODE == 'open-vsx' && env.HAS_TOKEN != 'true'
         run: |
-          echo "OVSX_PAT is required for an Open VSX retry." >&2
+          echo "OVSX_PAT is required for a Open VSX retry." >&2
           exit 1
+
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        if: env.HAS_TOKEN == 'true'
+        with:
+          node-version: 22.x
+
+      - name: Download locked release tools
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        if: env.HAS_TOKEN == 'true'
+        with:
+          name: release-tools
+          path: ${{ runner.temp }}/release-tools
+      - name: Extract locked release tools
+        if: env.HAS_TOKEN == 'true'
+        run: tar -xzf "$RUNNER_TEMP/release-tools/release-tools.tar.gz" -C "$RUNNER_TEMP/release-tools"
+
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        if: env.HAS_TOKEN == 'true'
+        with:
+          name: release-vsix
+
+      - name: Publish to Open VSX
+        if: env.HAS_TOKEN == 'true'
+        env:
+          OVSX_PAT: ${{ secrets.OVSX_PAT }}
+        run: |
+          set -euo pipefail
+          PRERELEASE_ARGS=()
+          if [[ "$RELEASE_CHANNEL" == "pre-release" ]]; then
+            PRERELEASE_ARGS+=(--pre-release)
+          fi
+          "$RUNNER_TEMP/release-tools/node_modules/.bin/ovsx" publish "sql-crack-${TAG_NAME}.vsix" "${PRERELEASE_ARGS[@]}"

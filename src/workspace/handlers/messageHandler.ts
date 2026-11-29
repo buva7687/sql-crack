@@ -331,7 +331,7 @@ export class MessageHandler {
                     break;
 
                 case 'switchToImpactView':
-                    await this.handleSwitchToImpactView(getWorkspaceRequestId(message));
+                    await this.handleSwitchToImpactView(message.resetForm === true, getWorkspaceRequestId(message));
                     break;
 
                 case 'getLineage':
@@ -655,14 +655,17 @@ export class MessageHandler {
         }, requestId);
     }
 
-    private async handleSwitchToImpactView(requestId?: number): Promise<void> {
+    private async handleSwitchToImpactView(resetForm: boolean, requestId?: number): Promise<void> {
         this._context.setCurrentView('impact');
         this._context.setLineageDetailNodeId(null);
+        if (resetForm) {
+            this._context.setCurrentImpactReport(null);
+        }
         const navigationVersion = this._navigationVersion;
         await this._context.buildLineageGraph();
         if (!this.isCurrentNavigation(navigationVersion)) { return; }
 
-        const currentImpactReport = this._context.getCurrentImpactReport();
+        const currentImpactReport = resetForm ? null : this._context.getCurrentImpactReport();
         if (currentImpactReport) {
             this.postRequestMessage({
                 command: 'impactResult',

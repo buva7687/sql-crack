@@ -355,24 +355,22 @@ export function getWorkspaceShellScriptFragment(): string {
             };
         }
 
-        function prefillImpactSelection(nodeLabel, nodeId, nodeType, attempt = 0) {
+        let pendingImpactSelection = null;
+
+        function applyPendingImpactSelection(requestId) {
+            if (!pendingImpactSelection || pendingImpactSelection.requestId !== requestId) {
+                return;
+            }
+            const { nodeLabel, nodeId, nodeType } = pendingImpactSelection;
+            pendingImpactSelection = null;
             const impactInput = document.getElementById('impact-table-input');
             const impactTableId = document.getElementById('impact-table-id');
             const impactBadge = document.getElementById('impact-selected-badge');
             const impactLabel = document.getElementById('impact-selected-label');
             const impactAnalyzeBtn = document.getElementById('impact-analyze-btn');
-            const loader = document.getElementById('impact-typeahead-loading');
-
             if (!impactInput || !impactTableId) {
-                if (attempt < 8) {
-                    if (loader && attempt === 0) loader.style.display = 'flex';
-                    setTimeout(() => prefillImpactSelection(nodeLabel, nodeId, nodeType, attempt + 1), 80);
-                } else if (loader) {
-                    loader.style.display = 'none';
-                }
                 return;
             }
-            if (loader) loader.style.display = 'none';
 
             impactInput.value = nodeLabel;
             impactTableId.value = nodeId;
@@ -406,8 +404,11 @@ export function getWorkspaceShellScriptFragment(): string {
             }
         }
 
-        function scheduleImpactSelectionPrefill(nodeLabel, nodeId, nodeType) {
-            setTimeout(() => prefillImpactSelection(nodeLabel, nodeId, nodeType), 120);
+        function openImpactFormForTarget(nodeLabel, nodeId, nodeType) {
+            switchToView('impact', false, nodeLabel, nodeType, true);
+            clearPersistedImpactResult();
+            const requestId = postWorkspaceMessage({ command: 'switchToImpactView', resetForm: true });
+            pendingImpactSelection = { requestId, nodeLabel, nodeId, nodeType };
         }
 
         document.getElementById('btn-refresh')?.addEventListener('click', refresh);
@@ -583,15 +584,13 @@ export function getWorkspaceShellScriptFragment(): string {
                     if (!nodeLabel) {
                         break;
                     }
-                    switchToView('impact', false, nodeLabel, nodeType);
+                    openImpactFormForTarget(nodeLabel, nodeId, nodeType);
                     if (typeof trackUxEvent === 'function') {
                         trackUxEvent('graph_analyze_in_impact', { nodeType: nodeType || 'unknown' });
                     }
                     if (lineageTitle) {
                         lineageTitle.textContent = 'Impact Analysis';
                     }
-                    clearPersistedImpactResult();
-                    scheduleImpactSelectionPrefill(nodeLabel, nodeId, nodeType);
                     break;
                 }
                 case 'show-file-tables': {

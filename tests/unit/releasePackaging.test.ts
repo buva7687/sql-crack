@@ -14,16 +14,29 @@ it('activates custom extensions at startup and declares Restricted Mode support'
     expect(manifest.capabilities.untrustedWorkspaces.supported).toBe(true);
     expect(manifest.devDependencies['@types/vscode']).toBe('1.85.0');
 });
-it('keeps install/test/build outside the credential-bearing publication job', () => {
+it('keeps installation and builds outside each isolated publisher job', () => {
     const workflow = readFileSync(join(root, '.github/workflows/release.yml'), 'utf8');
-    const build = workflow.split('  build:')[1].split('  release:')[0];
-    const publication = workflow.split('  release:')[1];
-    expect(build).not.toContain('secrets.');
-    expect(build).toContain('contents: read');
-    expect(publication).not.toContain('npm ci');
-    expect(publication).not.toContain('npm run package');
-    expect(publication).toContain('target_commitish: ${{ needs.check.outputs.checkout_ref }}');
-    expect(publication).toContain('actions/download-artifact');
+    const [setup, publication] = workflow.split('\n  release:\n');
+    const [github, external] = publication.split('\n  vscode-marketplace:\n');
+    const [marketplace, openVsx] = external.split('\n  open-vsx:\n');
+    expect(setup).not.toContain('secrets.');
+    expect(setup).toContain('npm ci --ignore-scripts');
+    expect(setup).toContain('ref: ${{ github.sha }}');
+    expect(github).toContain('contents: write');
+    expect(github).toContain('target_commitish: ${{ needs.check.outputs.checkout_ref }}');
+    expect(github).not.toContain('_PAT');
+    expect(marketplace).not.toContain('OVSX_PAT');
+    expect(openVsx).not.toContain('VSCE_PAT');
+    for (const [job, token] of [[marketplace, 'VSCE_PAT'], [openVsx, 'OVSX_PAT']]) {
+        expect(job).toContain('contents: read');
+        expect(job).toContain('name: release-tools');
+        expect(job).toContain('name: release-vsix');
+        expect(job).toContain(token + ': ${{ secrets.' + token + ' }}');
+        expect(job).not.toMatch(/\bnpm (ci|install|run)\b|\bnpx\b/);
+    }
+    for (const action of workflow.matchAll(/uses: [^@\s]+@(\S+)/g)) {
+        expect(action[1]).toMatch(/^[a-f0-9]{40}$/);
+    }
 });
 
 it('provides a square PNG listing icon and discovery metadata', () => {

@@ -118,6 +118,8 @@ export function getMessageHandlingScriptFragment(): string {
                                 showWorkspaceAlert(lineageContent, message.data.error, message.data.reason, 'Impact analysis unavailable');
                             }
                         } else if (message.data?.html) {
+                            // A menu action can finish analysis before the Impact form arrives.
+                            invalidateWorkspaceRequestScope('impact-form');
                             lineageDetailView = true;
                             if (typeof updateBackButtonText === 'function') {
                                 updateBackButtonText();
@@ -168,6 +170,7 @@ export function getMessageHandlingScriptFragment(): string {
                         lineageDetailView = false;
                         setSafeHtml(lineageContent, message.data.html);
                         setupImpactForm();
+                        applyPendingImpactSelection(message.data.requestId);
                         if (typeof updateBackButtonText === 'function') {
                             updateBackButtonText();
                         }

@@ -1,4 +1,7 @@
 import { maskSqlCommentsPreservingPositions, type StripSqlCommentsOptions } from '../../shared';
+import { findMergeStart, sqlParenthesisDepths } from '../../shared/mergeSyntax';
+
+export { findMergeStart };
 
 /**
  * Structural view of a MERGE statement, found on masked SQL (comments and
@@ -17,19 +20,6 @@ export interface MergeStatementParts {
     sourceIsQuery: boolean;
     /** Parenthesized subqueries in the ON condition and WHEN clauses, including the parentheses. */
     subqueries: Array<{ start: number; end: number }>;
-}
-
-const DML_KEYWORD = /\b(?:SELECT|INSERT|UPDATE|DELETE|MERGE)\b/gi;
-
-function depthMap(masked: string): number[] {
-    const depths: number[] = new Array(masked.length);
-    let depth = 0;
-    for (let i = 0; i < masked.length; i++) {
-        if (masked[i] === ')') { depth = Math.max(0, depth - 1); }
-        depths[i] = depth;
-        if (masked[i] === '(') { depth++; }
-    }
-    return depths;
 }
 
 function matchingParen(masked: string, open: number): number {
@@ -51,23 +41,13 @@ function findTopLevel(masked: string, depths: number[], pattern: RegExp, from: n
     return null;
 }
 
-/** Find the MERGE keyword in a statement with quoted text and comments masked. */
-export function findMergeStart(masked: string): number | null {
-    const leading = /^\s*/.exec(masked)![0].length;
-    if (/^\s*MERGE\b/i.test(masked)) { return leading; }
-    if (!/^\s*WITH\b/i.test(masked) || !/\bMERGE\b/i.test(masked)) { return null; }
-    // The first top-level DML keyword after the CTE list must be MERGE.
-    const first = findTopLevel(masked, depthMap(masked), DML_KEYWORD, leading);
-    return first?.[0].toUpperCase() === 'MERGE' ? first.index : null;
-}
-
 /** Split a MERGE using offsets into its comment-masked input. */
 export function splitMergeStatement(sql: string, options?: StripSqlCommentsOptions): MergeStatementParts | null {
     if (!/^\s*(?:WITH|MERGE)\b/i.test(sql) || !/\bMERGE\b/i.test(sql)) { return null; }
     const masked = maskSqlCommentsPreservingPositions(sql, { ...options, maskQuotedText: true });
     const mergeStart = findMergeStart(masked);
     if (mergeStart === null) { return null; }
-    const depths = depthMap(masked);
+    const depths = sqlParenthesisDepths(masked);
     const leading = /^\s*/.exec(sql)![0].length;
 
     const using = findTopLevel(masked, depths, /\bUSING\b/, mergeStart);

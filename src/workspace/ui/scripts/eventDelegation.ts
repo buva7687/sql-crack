@@ -66,11 +66,10 @@ export function getEventDelegationScriptFragment(): string {
                     if (action === 'cross-view-impact') {
                         if (!tableName) { return; }
 
-                        switchToView('impact', false, tableName, nodeType);
+                        openImpactFormForTarget(tableName, inferredNodeId, nodeType);
                         if (lineageTitle) {
                             lineageTitle.textContent = 'Impact Analysis';
                         }
-                        scheduleImpactSelectionPrefill(tableName, inferredNodeId, nodeType);
                         return;
                     }
                 }
