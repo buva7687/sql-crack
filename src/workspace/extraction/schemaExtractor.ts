@@ -746,8 +746,8 @@ export class SchemaExtractor {
     private createHeaderRegex(type: 'table' | 'view'): RegExp {
         const keyword = type === 'table' ? 'TABLE' : 'VIEW';
         return new RegExp(
-            // Databricks adds OR REFRESH, GLOBAL TEMP views, and STREAMING and LIVE tables.
-            `(?<![\\w$#@])CREATE\\s+(?:OR\\s+(?:REPLACE|REFRESH)\\s+)?(?:(?:GLOBAL\\s+)?TEMP(?:ORARY)?\\s+|STREAMING\\s+|LIVE\\s+)?` +
+            // Databricks adds OR REFRESH, GLOBAL TEMP views, and STREAMING and LIVE tables; T-SQL adds OR ALTER.
+            `(?<![\\w$#@])CREATE\\s+(?:OR\\s+(?:REPLACE|REFRESH|ALTER)\\s+)?(?:(?:GLOBAL\\s+)?TEMP(?:ORARY)?\\s+|STREAMING\\s+|LIVE\\s+)?` +
             `(?:MATERIALIZED\\s+)?${keyword}\\s+(?:IF\\s+NOT\\s+EXISTS\\s+)?` +
             `(${SQL_IDENTIFIER_PATTERN})(?:\\s*\\.\\s*(${SQL_IDENTIFIER_PATTERN})?)?`
                 + `(?:\\s*\\.\\s*(${SQL_IDENTIFIER_PATTERN}))?`,

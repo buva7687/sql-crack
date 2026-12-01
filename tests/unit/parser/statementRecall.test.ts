@@ -32,6 +32,9 @@ const shapes: Shape[] = [
     { sql: 'INSERT OVERWRITE TABLE tgt SELECT * FROM src', tables: ['tgt', 'src'], dialects: ['Databricks', 'Hive'] },
     { sql: 'MERGE INTO tgt USING src ON tgt.id = src.id WHEN MATCHED THEN UPDATE SET a = src.a', tables: ['tgt', 'src'], dialects: ['PostgreSQL', 'TransactSQL', 'Snowflake', 'BigQuery', 'Redshift', 'Trino', 'Oracle', 'Teradata', 'Databricks'] },
     { sql: 'CREATE VIEW vw AS SELECT * FROM src', tables: ['src'], dialects: ALL },
+    // Plain column names: `*` made the SQL Server grammar fail instead of misreading the view.
+    { sql: 'CREATE VIEW vw AS SELECT id FROM src', tables: ['src'], dialects: ALL },
+    { sql: 'CREATE VIEW s.vw AS WITH c AS (SELECT id FROM src) SELECT id FROM c', tables: ['src'], dialects: ALL },
     { sql: 'CREATE OR REPLACE VIEW vw AS SELECT * FROM src', tables: ['src'], dialects: ['MySQL', 'PostgreSQL', 'MariaDB', 'Snowflake', 'BigQuery', 'Redshift', 'Trino', 'Oracle', 'Databricks'] },
     { sql: 'CREATE MATERIALIZED VIEW vw AS SELECT * FROM src', tables: ['src'], dialects: ['PostgreSQL', 'Snowflake', 'BigQuery', 'Redshift', 'Oracle', 'Trino', 'Databricks'] },
     { sql: 'CREATE TABLE tbl AS SELECT * FROM src', tables: ['src'], dialects: except('TransactSQL', 'Teradata') },

@@ -1149,10 +1149,18 @@ export class ReferenceExtractor {
             }
         }
 
-        // INSERT/REPLACE ... SET a = (SELECT ...) and ON DUPLICATE KEY UPDATE a = (SELECT ...)
-        const assignments = [...(Array.isArray(stmt.set) ? stmt.set : []), ...(stmt.on_duplicate_update?.set ?? [])];
+        // INSERT/REPLACE ... SET, ON DUPLICATE KEY UPDATE, and ON CONFLICT ... DO UPDATE subqueries
+        const conflictAction = stmt.conflict?.action?.expr;
+        const assignments = [
+            ...(Array.isArray(stmt.set) ? stmt.set : []),
+            ...(stmt.on_duplicate_update?.set ?? []),
+            ...(Array.isArray(conflictAction?.set) ? conflictAction.set : []),
+        ];
         for (const assignment of assignments) {
             this.extractFromExpression(assignment.value as AstExpression, filePath, sql, references, aliasMap, depth, statementIndex);
+        }
+        if (conflictAction?.where) {
+            this.extractFromExpression(conflictAction.where, filePath, sql, references, aliasMap, depth, statementIndex);
         }
     }
 

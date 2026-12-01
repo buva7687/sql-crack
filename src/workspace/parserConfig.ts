@@ -56,7 +56,7 @@ function parseWorkspaceStatementAst(parser: Parser, sql: string, database: strin
                 throw originalError;
             }
         }
-        if (!/^\s*CREATE\s+(?:OR\s+REPLACE\s+)?(?:(?:TEMP(?:ORARY)?|SECURE|RECURSIVE)\s+)*VIEW\b/i.test(masked)) {
+        if (!/^\s*CREATE\s+(?:OR\s+(?:REPLACE|ALTER)\s+)?(?:(?:TEMP(?:ORARY)?|SECURE|RECURSIVE)\s+)*VIEW\b/i.test(masked)) {
             throw originalError;
         }
         const as = /\bAS\b/i.exec(masked);

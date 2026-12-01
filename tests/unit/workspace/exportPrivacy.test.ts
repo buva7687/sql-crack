@@ -32,6 +32,13 @@ describe('portable Workspace exports', () => {
         expect(exported).not.toContain('private-user');
     });
 
+    it('does not mangle escaped sibling-folder paths in Markdown exports', () => {
+        const root = '/w/proj';
+        (vscode.workspace as any).workspaceFolders = [{ name: 'proj', uri: vscode.Uri.file(root) }];
+        const exported = preparePortableWorkspaceExport('- Sibling: /w/proj\\_\\_old/a.sql\n- Member: /w/proj/a.sql\n', 'markdown');
+        expect(exported).toBe('- Sibling: /w/proj\\_\\_old/a.sql\n- Member: proj/a.sql\n');
+    });
+
     it('uses the most specific workspace root for multi-root exports', () => {
         (vscode.workspace as any).workspaceFolders = [
             { name: 'parent', uri: vscode.Uri.file('/Users/private/root') },

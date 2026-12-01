@@ -18,7 +18,7 @@ export function getSqlServerProcedureBodyStart(sql: string): number | null {
         else if (depth === 0 && word === 'AS' && previous !== 'EXECUTE') {
             const start = header[0].length + token.index + token[0].length;
             // AS may also introduce a parameter type. Body keywords distinguish it.
-            if (/^\s*(?:BEGIN|SELECT|WITH|INSERT|UPDATE|DELETE|MERGE|DECLARE|SET|EXEC(?:UTE)?|IF|WHILE|RETURN|PRINT|THROW|RAISERROR|WAITFOR)\b/i.test(masked.slice(start))) {
+            if (/^\s*(?:BEGIN|SELECT|WITH|INSERT|UPDATE|DELETE|MERGE|CREATE|ALTER|DROP|TRUNCATE|DECLARE|SET|EXEC(?:UTE)?|IF|WHILE|RETURN|PRINT|THROW|RAISERROR|WAITFOR)\b/i.test(masked.slice(start))) {
                 return start;
             }
         }

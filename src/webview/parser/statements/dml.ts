@@ -602,13 +602,18 @@ export function tryProcessDmlStatements(args: ProcessDmlStatementsArgs): string 
 
 /**
  * Queries an INSERT or REPLACE reads: its SELECT, and scalar subqueries in
- * VALUES, SET and ON DUPLICATE KEY UPDATE.
+ * VALUES, SET, ON DUPLICATE KEY UPDATE, and ON CONFLICT ... DO UPDATE.
  */
 function getInsertSourceSelects(stmt: any): any[] {
     const values = stmt.values && typeof stmt.values === 'object' ? stmt.values : null;
     const isSelect = values?.type?.toLowerCase() === 'select';
+    const conflictAction = stmt.conflict?.action?.expr;
     const subqueries = extractSelectSubqueriesFromExpression([
-        isSelect ? null : values, stmt.set, stmt.on_duplicate_update?.set,
+        isSelect ? null : values,
+        stmt.set,
+        stmt.on_duplicate_update?.set,
+        conflictAction?.set,
+        conflictAction?.where,
     ]);
     return [
         ...(isSelect ? [values] : []),
