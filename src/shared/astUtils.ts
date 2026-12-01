@@ -1,5 +1,5 @@
 import { getQueryScopeOffsets, visitQueryScopes } from './queryScopes';
-import { dialectSupportsBackslashEscapes, dialectSupportsHashComments, maskSqlCommentsPreservingPositions } from './stringUtils';
+import { blankPostgresOnly, dialectSupportsBackslashEscapes, dialectSupportsHashComments, maskSqlCommentsPreservingPositions } from './stringUtils';
 import { normalizeDialect } from './dialect';
 import { annotateSqlIdentifiers, tokenizeSqlIdentifiers } from './sqlIdentifiers';
 import { annotateLambdaParameters } from './lambdaParameters';
@@ -14,14 +14,7 @@ export function astifySql(parser: Pick<Parser, 'astify'>, sql: string, database:
         bracketIdentifiers: dialect === 'TransactSQL' || dialect === 'SQLite',
         hashComments: dialectSupportsHashComments(dialect),
     });
-    if (dialect === 'PostgreSQL') {
-        // ONLY is a relation modifier, not a table or its alias. Keep offsets
-        // stable so identifier annotations still refer to the original source.
-        for (const match of masked.matchAll(/\b(?:FROM|JOIN|UPDATE)\s+(ONLY)\b/gi)) {
-            const start = match.index + match[0].lastIndexOf(match[1]);
-            sql = sql.slice(0, start) + ' '.repeat(match[1].length) + sql.slice(start + match[1].length);
-        }
-    }
+    if (dialect === 'PostgreSQL') { sql = blankPostgresOnly(sql); }
     if (/^\s*EXPLAIN\b/i.test(masked)) {
         const query = /\b(?:SELECT|WITH|INSERT|UPDATE|DELETE)\b/i.exec(masked);
         if (query) { sql = ' '.repeat(query.index) + sql.slice(query.index); }

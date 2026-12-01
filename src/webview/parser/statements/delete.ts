@@ -4,6 +4,7 @@ import type { ParserContext } from '../context';
 import { findMatchingParen, maskStringsAndComments, stripSqlComments } from '../dialects/preprocessing';
 import { preprocessDatabricksSyntax } from '../dialects/databricks';
 import { getParserGrammar } from '../../../shared/dialect';
+import { blankPostgresOnly } from '../../../shared';
 import { astifySql, prepareSqlAst } from '../astUtils';
 
 export type GenIdFn = (prefix: string) => string;
@@ -452,7 +453,7 @@ export function tryParseCompatibleDeleteStatement(args: TryParseCompatibleDelete
         return null;
     }
 
-    const commentStripped = stripSqlComments(sql).trim();
+    const commentStripped = stripSqlComments(blankPostgresOnly(sql)).trim();
     if (!/^DELETE\s+FROM\b/i.test(commentStripped) || !/\bUSING\b/i.test(commentStripped)) {
         return null;
     }

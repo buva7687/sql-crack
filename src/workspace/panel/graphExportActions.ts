@@ -4,7 +4,7 @@ import { WorkspaceDependencyGraph } from '../types';
 import { WorkspaceExportContext, buildWorkspaceExportFilename } from '../exportMetadata';
 import { buildWorkspaceGraphDot, buildWorkspaceGraphJsonExportData, buildWorkspaceGraphSvg } from './graphExportBuilders';
 import { generateWorkspaceMermaid } from '../exportUtils';
-import { preparePortableWorkspaceExport } from '../exportPrivacy';
+import { makePortable } from '../exportPrivacy';
 
 function hasExportableGraphData(graph: WorkspaceDependencyGraph): boolean {
     return Array.isArray(graph.nodes) && graph.nodes.length > 0 && Array.isArray(graph.edges);
@@ -17,6 +17,15 @@ function ensureGraphReadyForExport(graph: WorkspaceDependencyGraph): boolean {
 
     vscode.window.showWarningMessage('No graph data available to export. Refresh the workspace index and try again.');
     return false;
+}
+
+/** Only what the builders read: nodes also hold every definition and reference. */
+function portableGraph(graph: WorkspaceDependencyGraph): WorkspaceDependencyGraph {
+    return {
+        ...graph,
+        nodes: makePortable(graph.nodes.map(({ definitions: _definitions, references: _references, ...node }) => node)),
+        edges: makePortable(graph.edges.map(({ references: _references, ...edge }) => edge)),
+    };
 }
 
 function getFlowDirection(): 'TD' | 'BT' {
@@ -37,8 +46,7 @@ async function saveTextContent(
         return;
     }
 
-    const exported = filters.JSON ? preparePortableWorkspaceExport(content, 'json') : content;
-    await vscode.workspace.fs.writeFile(uri, Buffer.from(exported));
+    await vscode.workspace.fs.writeFile(uri, Buffer.from(content));
     vscode.window.showInformationMessage(`Exported to ${uri.fsPath}`);
 }
 
@@ -49,7 +57,7 @@ export async function exportWorkspaceMermaidFile(
     if (!ensureGraphReadyForExport(graph)) {
         return;
     }
-    const mermaid = generateWorkspaceMermaid(graph, getFlowDirection(), context);
+    const mermaid = generateWorkspaceMermaid(portableGraph(graph), getFlowDirection(), makePortable(context));
     await saveTextContent(
         mermaid,
         buildWorkspaceExportFilename('workspace-dependencies', 'md', context),
@@ -64,7 +72,7 @@ export async function copyWorkspaceMermaid(
     if (!ensureGraphReadyForExport(graph)) {
         return;
     }
-    const mermaid = generateWorkspaceMermaid(graph, getFlowDirection(), context);
+    const mermaid = generateWorkspaceMermaid(portableGraph(graph), getFlowDirection(), makePortable(context));
     await vscode.env.clipboard.writeText(mermaid);
     vscode.window.showInformationMessage('Mermaid copied to clipboard');
 }
@@ -78,7 +86,7 @@ export async function exportWorkspaceSvgFile(
     if (!ensureGraphReadyForExport(graph)) {
         return;
     }
-    const svg = buildWorkspaceGraphSvg(graph, isDarkTheme, escapeHtml, context);
+    const svg = buildWorkspaceGraphSvg(portableGraph(graph), isDarkTheme, escapeHtml, makePortable(context));
     await saveTextContent(
         svg,
         buildWorkspaceExportFilename('workspace-dependencies', 'svg', context),
@@ -94,7 +102,7 @@ export async function exportWorkspaceJsonFile(
     if (!ensureGraphReadyForExport(graph)) {
         return;
     }
-    const exportData = buildWorkspaceGraphJsonExportData(graph, version, context);
+    const exportData = buildWorkspaceGraphJsonExportData(portableGraph(graph), version, makePortable(context));
     await saveTextContent(
         JSON.stringify(exportData, null, 2),
         buildWorkspaceExportFilename('workspace-dependencies', 'json', context),
@@ -110,7 +118,7 @@ export async function exportWorkspaceDotFile(
     if (!ensureGraphReadyForExport(graph)) {
         return;
     }
-    const dot = buildWorkspaceGraphDot(graph, isDarkTheme, context);
+    const dot = buildWorkspaceGraphDot(portableGraph(graph), isDarkTheme, makePortable(context));
     await saveTextContent(
         dot,
         buildWorkspaceExportFilename('workspace-dependencies', 'dot', context),

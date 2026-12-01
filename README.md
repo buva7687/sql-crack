@@ -370,7 +370,7 @@ If the extension behaves unexpectedly:
 
 Pinned SQL snapshots and panel preferences are stored in VS Code's local workspace state. Use the `×` on a pinned query tab to remove that snapshot; closing its panel alone does not unpin it. A workspace keeps up to 50 pinned snapshots (4 MB of SQL in total). The workspace index also uses local workspace state and is rebuilt when its version, dialect, scope or source files change. No SQL Crack cloud account or server stores this data.
 
-Workspace JSON and Markdown exports use project-relative paths so sharing them does not reveal the workspace location or OS user name. SQL names and other report content remain part of the export; review them before sharing.
+Workspace JSON, Markdown, Mermaid, DOT and SVG exports use project-relative paths so sharing them does not reveal the workspace location or OS user name. SQL names and other report content remain part of the export; review them before sharing.
 
 ---
 

@@ -1,8 +1,9 @@
 import type { FlowEdge, FlowNode } from '../types';
 
-// Dagre's crossing minimization becomes expensive on large SQL graphs.
+// Dagre's crossing minimization becomes expensive on large SQL graphs. Below
+// these sizes it takes about a second at worst and draws a tidier graph.
 export function needsFastLayout(nodes: FlowNode[], edges: FlowEdge[]): boolean {
-    return nodes.length > 500 || edges.length > 1000;
+    return nodes.length > 1000 || edges.length > 1000;
 }
 
 /** Linear-time ranking, with cycles condensed before assigning dependency levels. */
@@ -76,11 +77,23 @@ export function layoutGraphLayered(
             if (--indegree[next] === 0) { queue.push(next); }
         }
     }
-    const layers: FlowNode[][] = [];
-    nodes.forEach((node, index) => {
-        const rank = ranks[component[index]];
-        (layers[rank] ??= []).push(node);
+    // Draw a source next to its first consumer. Left at rank 0, the last table of
+    // a join chain would sit a whole graph away from its join.
+    const inputCount = Array<number>(count).fill(0);
+    successors.forEach(targets => targets.forEach(target => { inputCount[target]++; }));
+    for (let index = queue.length - 1; index >= 0; index--) {
+        const current = queue[index];
+        if (inputCount[current] >= successors[current].size) { continue; }
+        let nearest = Infinity;
+        for (const next of successors[current]) { nearest = Math.min(nearest, ranks[next]); }
+        ranks[current] = nearest - 1;
+    }
+    const layerIndexes: number[][] = [];
+    nodes.forEach((_node, index) => {
+        (layerIndexes[ranks[component[index]]] ??= []).push(index);
     });
+    orderLayers(layerIndexes, incoming, outgoing);
+    const layers = layerIndexes.map(layer => layer.map(index => nodes[index]));
     const horizontal = options.horizontal;
     const size = (node: FlowNode) => horizontal ? node.width : node.height;
     const crossSize = (node: FlowNode) => horizontal ? node.height : node.width;
@@ -99,4 +112,23 @@ export function layoutGraphLayered(
         }
         along += heights[rank] + options.ranksep;
     });
+}
+
+/** Sort each layer by the mean position of its neighbours, so related nodes line up. */
+function orderLayers(layers: number[][], incoming: number[][], outgoing: number[][]): void {
+    const position = new Map<number, number>();
+    const place = (layer: number[]): void => layer.forEach((node, index) => position.set(node, index - (layer.length - 1) / 2));
+    const sort = (layer: number[], neighbours: number[][]): void => {
+        const weights = new Map(layer.map(node => {
+            const near = neighbours[node];
+            const weight = near.length === 0 ? position.get(node)!
+                : near.reduce((sum, neighbour) => sum + position.get(neighbour)!, 0) / near.length;
+            return [node, weight];
+        }));
+        layer.sort((left, right) => weights.get(left)! - weights.get(right)!);
+        place(layer);
+    };
+    layers.forEach(place);
+    for (let index = layers.length - 2; index >= 0; index--) { sort(layers[index], outgoing); }
+    for (let index = 1; index < layers.length; index++) { sort(layers[index], incoming); }
 }

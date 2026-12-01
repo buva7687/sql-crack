@@ -445,3 +445,31 @@ export function stripSqlComments(sql: string, options: StripSqlCommentsOptions =
 
     return out;
 }
+
+// ONLY is reserved in PostgreSQL, so after these tokens it can only be the
+// relation modifier. FETCH FIRST ... ROWS ONLY has none of them in front.
+const POSTGRES_ONLY = /(?:\b(?:FROM|JOIN|UPDATE|USING|INTO|TABLE|EXISTS|TRUNCATE)\s+|,\s*)(ONLY)\b/gi;
+const POSTGRES_RELATION_START = /^\s*(?:[("]|(?!(?:FROM|WHERE|AS|ON|JOIN|SET|USING|GROUP|ORDER|LIMIT|END)\b)[\p{L}_])/iu;
+
+/**
+ * Blank PostgreSQL's `ONLY` relation modifier and the parentheses of
+ * `ONLY (name)`, keeping every other character at its position.
+ */
+export function blankPostgresOnly(sql: string): string {
+    if (!/\bONLY\b/i.test(sql)) { return sql; }
+    const lexing = { backslashEscapes: false, hashComments: false, bracketIdentifiers: false };
+    const masked = maskSqlCommentsPreservingPositions(sql, { ...lexing, maskQuotedText: true });
+    const code = maskSqlCommentsPreservingPositions(sql, lexing);
+    const chars = sql.split('');
+    for (const match of masked.matchAll(POSTGRES_ONLY)) {
+        const end = match.index + match[0].length;
+        if (!POSTGRES_RELATION_START.test(code.slice(end))) { continue; }
+        chars.fill(' ', end - match[1].length, end);
+        const group = /^\s*\(([^()]*)\)/.exec(masked.slice(end));
+        if (group) {
+            chars[end + group[0].indexOf('(')] = ' ';
+            chars[end + group[0].length - 1] = ' ';
+        }
+    }
+    return chars.join('');
+}

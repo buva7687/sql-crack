@@ -6,6 +6,7 @@ import type {
     FlowNode
 } from '../../types';
 import { createFreshContext, type ParserContext } from '../context';
+import { containsDataStatement } from '../../../shared';
 import { maskStringsAndComments } from '../dialects/preprocessing';
 import { formatExpressionFromAst, getAstString } from '../extractors/columns';
 import { stripLeadingComments } from '../validation/splitting';
@@ -707,7 +708,7 @@ const SESSION_COMMAND_PATTERNS: Array<{
     { pattern: /^PRINT\s+(.+)/i, type: 'PRINT', description: (m) => `Print: ${m[1]}`, dialects: ['TransactSQL'] },
     { pattern: /^DECLARE\s+(.+)/i, type: 'DECLARE', description: (m) => `Declare: ${m[1]}` },
     { pattern: /^GO\s*$/i, type: 'GO', description: () => 'Batch separator', dialects: ['TransactSQL'] },
-    { pattern: /^END\s*;?\s*$/i, type: 'END', description: () => 'End block', dialects: ['TransactSQL'] },
+    { pattern: /^END(?:\s+(?:TRY|CATCH))?\s*;?\s*$/i, type: 'END', description: () => 'End block', dialects: ['TransactSQL'] },
     { pattern: /^\\(\w+)\s*(.*)/i, type: 'PSQL COMMAND', description: (m) => `psql: \\${m[1]} ${m[2]}`, dialects: ['PostgreSQL'] },
     { pattern: /^LISTEN\s+(\S+)/i, type: 'LISTEN', description: (m) => `Listen to channel: ${m[1]}`, dialects: ['PostgreSQL'] },
     { pattern: /^NOTIFY\s+(\S+)/i, type: 'NOTIFY', description: (m) => `Notify channel: ${m[1]}`, dialects: ['PostgreSQL'] },
@@ -756,7 +757,7 @@ const SESSION_COMMAND_PATTERNS: Array<{
 
 function hasEmbeddedDataStatement(sql: string): boolean {
     if (!/^(?:EXPLAIN|BEGIN|DECLARE|EXEC(?:UTE)?|PRINT|USE|COMMIT|ROLLBACK)\b/i.test(sql)) { return false; }
-    return /(?<![\w@$#.])(?:SELECT|WITH|INSERT|UPDATE|DELETE|CREATE|ALTER|DROP|TRUNCATE)\b/i.test(maskStringsAndComments(sql));
+    return containsDataStatement(maskStringsAndComments(sql));
 }
 
 export function tryParseSessionCommand(

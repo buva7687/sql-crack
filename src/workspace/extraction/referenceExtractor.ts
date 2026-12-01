@@ -1140,6 +1140,12 @@ export class ReferenceExtractor {
                 }
             }
         }
+
+        // INSERT/REPLACE ... SET a = (SELECT ...) and ON DUPLICATE KEY UPDATE a = (SELECT ...)
+        const assignments = [...(Array.isArray(stmt.set) ? stmt.set : []), ...(stmt.on_duplicate_update?.set ?? [])];
+        for (const assignment of assignments) {
+            this.extractFromExpression(assignment.value as AstExpression, filePath, sql, references, aliasMap, depth, statementIndex);
+        }
     }
 
     /**

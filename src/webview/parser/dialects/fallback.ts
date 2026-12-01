@@ -8,7 +8,7 @@ import type {
 } from '../../types';
 import { findMatchingParen, maskStringsAndComments } from './preprocessing';
 import { extractMergeOnCondition } from '../mergeCondition';
-import { dialectSupportsBackslashEscapes, dialectSupportsHashComments, quotedStringAllowsBackslashEscapes, stripSqlComments } from '../../../shared';
+import { blankPostgresOnly, dialectSupportsBackslashEscapes, dialectSupportsHashComments, quotedStringAllowsBackslashEscapes, stripSqlComments } from '../../../shared';
 
 interface RoutineDdlInfo {
     action: 'CREATE' | 'ALTER' | 'DROP';
@@ -183,7 +183,7 @@ export function regexFallbackParse(sql: string, dialect: SqlDialect): ParseResul
     const trackTableUsage = (tableName: string): void => {
         tableUsage.set(tableName, (tableUsage.get(tableName) || 0) + 1);
     };
-    const commentStripped = stripSqlComments(sql, {
+    const commentStripped = stripSqlComments(dialect === 'PostgreSQL' ? blankPostgresOnly(sql) : sql, {
         preserveHashTempIdentifiers: dialect === 'TransactSQL',
         hashComments: dialectSupportsHashComments(dialect),
         backslashEscapes: dialectSupportsBackslashEscapes(dialect),

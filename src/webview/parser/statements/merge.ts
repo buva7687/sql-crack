@@ -1,7 +1,7 @@
 import type { FlowEdge, FlowNode, ParseResult, QueryStats, SqlDialect } from '../../types';
 import { regexFallbackParse } from '../dialects/fallback';
 import { findMatchingParen, maskStringsAndComments } from '../dialects/preprocessing';
-import { dialectSupportsBackslashEscapes, dialectSupportsHashComments, maskSqlCommentsPreservingPositions } from '../../../shared';
+import { blankPostgresOnly, dialectSupportsBackslashEscapes, dialectSupportsHashComments, maskSqlCommentsPreservingPositions } from '../../../shared';
 import { findMergeStart } from '../../../shared/mergeSyntax';
 
 const MERGE_COMPATIBILITY_DIALECTS: SqlDialect[] = ['TransactSQL', 'Oracle', 'Snowflake', 'BigQuery', 'Teradata', 'PostgreSQL', 'Databricks'];
@@ -224,6 +224,7 @@ export function tryParseCompatibleMergeStatement(sql: string, dialect: SqlDialec
     }
 
     if (!/\bMERGE\b/i.test(sql)) { return null; }
+    if (dialect === 'PostgreSQL') { sql = blankPostgresOnly(sql); }
     const lexing = {
         hashComments: dialectSupportsHashComments(dialect),
         backslashEscapes: dialectSupportsBackslashEscapes(dialect),

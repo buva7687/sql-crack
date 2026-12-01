@@ -55,4 +55,25 @@ describe('indexed query compaction', () => {
         builder.buildFromIndex(index({ ...file, queries: compact }));
         expect(builder.getColumnLineage(target.parentId!, target.name)).toEqual(originalPaths);
     });
+
+    it('does not answer from the previous graph after a rebuild changes the source', () => {
+        const index = (source: string): WorkspaceIndex => {
+            const sql = `CREATE TABLE a (x INT); CREATE TABLE z (x INT); CREATE VIEW v AS SELECT x FROM ${source};`;
+            const definitions = new SchemaExtractor().extractDefinitions(sql, '/q.sql', 'PostgreSQL');
+            const { references, queries } = new ReferenceExtractor().extractReferencesWithStatus(sql, '/q.sql', 'PostgreSQL');
+            const file: FileAnalysis = { filePath: '/q.sql', fileName: 'q.sql', lastModified: 0, contentHash: '', definitions, references, queries };
+            return {
+                version: 1, lastUpdated: 0, fileCount: 1, files: new Map([['/q.sql', file]]), fileHashes: new Map(),
+                definitionMap: new Map(definitions.map(def => [def.name, [def]])), referenceMap: new Map(),
+            };
+        };
+        const builder = new LineageBuilder();
+        const upstream = (source: string): string[] => {
+            builder.buildFromIndex(index(source));
+            const view = [...builder.nodes.values()].find(node => node.name === 'v')!;
+            return builder.getColumnLineage(view.id, 'x')[0].nodes.map(node => node.id);
+        };
+        expect(upstream('a')).toEqual(['column:v.x', 'column:a.x']);
+        expect(upstream('z')).toEqual(['column:v.x', 'column:z.x']);
+    });
 });

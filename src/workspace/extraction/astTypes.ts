@@ -38,6 +38,7 @@ export type AstStatement = AstNode & {
     where?: AstExpression | null;
     table?: AstTableRef | AstTableRef[] | string;
     set?: AstSetItem[];
+    on_duplicate_update?: { set?: AstSetItem[] } | null;
     with?: AstCTE[];
     join?: AstTableRef[];
     groupby?: unknown;
