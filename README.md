@@ -152,6 +152,8 @@ Analyze change impact (MODIFY/RENAME/DROP) with severity indicators, grouped tra
 
 MySQL • PostgreSQL • SQL Server • MariaDB • SQLite • Snowflake • BigQuery • Redshift • Hive • Athena • Trino • Oracle • Teradata • Databricks
 
+SQL Server dependency analysis includes subqueries in variable initializers and static procedure bodies. Procedure graphs describe the body's dependencies; creating a procedure does not execute its statements. Unsupported `IF`/`WHILE` control flow uses partial analysis, and dynamic SQL dependencies are not inferred.
+
 Databricks SQL parses through the Snowflake grammar after compatibility rewrites. Tables, joins and write targets are kept; storage options, sampling and time travel are left out of the graph, and time travel is listed on the table node. `MERGE` statements are mapped by a compatibility parser.
 
 ---

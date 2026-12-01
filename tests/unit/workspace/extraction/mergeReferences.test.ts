@@ -43,7 +43,9 @@ describe('Workspace MERGE references', () => {
         const sql = `${prefix}MERGE INTO tgt t\nUSING src s ON t.id = s.id WHEN MATCHED THEN DELETE;${suffix}`;
         const lineNumber = prefix.split('\n').length;
         const { references } = summarize(sql, dialect);
-        expect(references.filter(ref => ref.context.startsWith('MERGE'))).toEqual([
+        // Structured and fallback paths may discover reads before writes.
+        expect(references.filter(ref => ref.context.startsWith('MERGE'))
+            .sort((left, right) => left.referenceType.localeCompare(right.referenceType))).toEqual([
             expect.objectContaining({ referenceType: 'merge', tableName: 'tgt', lineNumber, statementIndex: 0 }),
             expect.objectContaining({ referenceType: 'select', tableName: 'src', lineNumber: lineNumber + 1, statementIndex: 0 }),
         ]);

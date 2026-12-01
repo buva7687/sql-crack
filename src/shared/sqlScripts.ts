@@ -1,6 +1,31 @@
 import { maskSqlCommentsPreservingPositions } from './stringUtils';
 
 const SESSION_START = /^\s*(?:BEGIN|DECLARE|EXEC(?:UTE)?|PRINT|USE|COMMIT|ROLLBACK|END)\b/i;
+
+/** Locate a T-SQL procedure body without matching quoted names, defaults or EXECUTE AS. */
+export function getSqlServerProcedureBodyStart(sql: string): number | null {
+    const masked = maskSqlCommentsPreservingPositions(sql, {
+        maskQuotedText: true, backslashEscapes: false, bracketIdentifiers: true, hashComments: false,
+    });
+    const header = /^\s*(?:CREATE(?:\s+OR\s+ALTER)?|ALTER)\s+PROC(?:EDURE)?\b/i.exec(masked);
+    if (!header) { return null; }
+    let depth = 0;
+    let previous = '';
+    for (const token of masked.slice(header[0].length).matchAll(/[()]|[A-Za-z_@#][\w@$#]*/g)) {
+        const word = token[0].toUpperCase();
+        if (word === '(') { depth++; }
+        else if (word === ')') { depth--; }
+        else if (depth === 0 && word === 'AS' && previous !== 'EXECUTE') {
+            const start = header[0].length + token.index + token[0].length;
+            // AS may also introduce a parameter type. Body keywords distinguish it.
+            if (/^\s*(?:BEGIN|SELECT|WITH|INSERT|UPDATE|DELETE|MERGE|DECLARE|SET|EXEC(?:UTE)?|IF|WHILE|RETURN|PRINT|THROW|RAISERROR|WAITFOR)\b/i.test(masked.slice(start))) {
+                return start;
+            }
+        }
+        previous = word;
+    }
+    return null;
+}
 // A CTE, not EXEC ... WITH RECOMPILE or BEGIN TRAN t WITH MARK. A quoted name is masked.
 const CTE_START = 'WITH\\s+(?:[\\w@$#]+\\s*)?(?:\\([^()]*\\)\\s*)?AS\\s*\\(';
 const DATA_STATEMENT = new RegExp(`(?<![\\w@$#.])(?:(?:SELECT|INSERT|UPDATE|DELETE|MERGE|CREATE|ALTER|DROP|TRUNCATE)\\b|${CTE_START})`, 'i');
@@ -70,13 +95,24 @@ export function maskSqlServerSessionStatements(sql: string): string {
     // GO is a client batch separator, not part of the SQL grammar.
     const structural = maskSqlCommentsPreservingPositions(sql, { maskQuotedText: true, backslashEscapes: false, hashComments: false });
     const chars = sql.split('');
+    const blank = (from: number, to: number): void => {
+        for (let index = from; index < to; index++) {
+            if (chars[index] !== '\n' && chars[index] !== '\r' && chars[index] !== ';') { chars[index] = ' '; }
+        }
+    };
     let start = 0;
     const batches = [...structural.matchAll(/^[ \t]*GO(?:[ \t]+\d+)?[ \t]*(?:\r?\n|$)/gim)];
     for (const separator of [...batches, { index: sql.length, 0: '' }]) {
         for (const span of splitSqlServerSessionStatements(sql.slice(start, separator.index))) {
-            if (!span.session) { continue; }
-            for (let index = start + span.start; index < start + span.start + span.sql.length; index++) {
-                if (chars[index] !== '\n' && chars[index] !== '\r' && chars[index] !== ';') { chars[index] = ' '; }
+            const offset = start + span.start;
+            const bodyStart = getSqlServerProcedureBodyStart(span.sql);
+            if (bodyStart !== null) {
+                blank(offset, offset + bodyStart);
+                for (const body of splitSqlServerSessionStatements(span.sql.slice(bodyStart))) {
+                    if (body.session) { blank(offset + bodyStart + body.start, offset + bodyStart + body.start + body.sql.length); }
+                }
+            } else if (span.session) {
+                blank(offset, offset + span.sql.length);
             }
         }
         if (separator[0]) {

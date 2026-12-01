@@ -23,6 +23,66 @@ function workspace(sql: string, dialect: SqlDialect): string[] {
 }
 
 describe('T-SQL scripts', () => {
+    it('reads scalar-subquery dependencies in a DECLARE initializer', () => {
+        const sql = 'DECLARE @x INT = (SELECT max(id) FROM src)';
+        expect(flow(sql, 'TransactSQL')).toMatchObject({ reads: ['src'], writes: [], partial: [false] });
+        const result = new ReferenceExtractor().extractReferencesWithStatus(sql, 'declare.sql', 'TransactSQL');
+        expect(result.references.map(reference => reference.tableName)).toEqual(['src']);
+        expect(result.warnings).toEqual([]);
+    });
+
+    it('retains procedure-body reads and writes around a one-line transaction', () => {
+        const sql = 'CREATE PROCEDURE p AS BEGIN TRAN INSERT INTO tgt SELECT * FROM src COMMIT';
+        expect(flow(sql, 'TransactSQL')).toMatchObject({ reads: ['src'], writes: ['tgt'] });
+        const result = new ReferenceExtractor().extractReferencesWithStatus(sql, 'procedure.sql', 'TransactSQL');
+        expect(result.references.map(reference => reference.tableName).sort()).toEqual(['src', 'tgt']);
+        expect(result.warnings).toEqual([]);
+    });
+
+    it.each([
+        ['DECLARE @x INT = (SELECT MAX(id) FROM src), @y INT = (SELECT MIN(id) FROM other_src)', ['other_src', 'src']],
+        ['DECLARE @x INT = COALESCE((SELECT MAX(id) FROM src), 0)', ['src']],
+        ["DECLARE @x INT = CASE WHEN 1=1 THEN (SELECT MAX(id) FROM src) ELSE 0 END; PRINT 'FROM fake'", ['src']],
+    ] as const)('tracks all initializer sources without inventing a variable table: %s', (sql, reads) => {
+        expect(flow(sql, 'TransactSQL')).toMatchObject({ reads, writes: [] });
+        const result = new ReferenceExtractor().extractReferencesWithStatus(sql, 'declare.sql', 'TransactSQL');
+        expect([...new Set(result.references.map(reference => reference.tableName))].sort()).toEqual(reads);
+        expect(result.warnings).toEqual([]);
+        expect(result.queries.some(query => query.subqueries.length > 0)).toBe(true);
+    });
+
+    it.each([
+        'CREATE PROC dbo.p AS BEGIN BEGIN TRANSACTION; INSERT INTO tgt SELECT id FROM src; COMMIT TRANSACTION; END',
+        'ALTER PROCEDURE dbo.p @x INT = 1 WITH EXECUTE AS OWNER AS BEGIN INSERT INTO tgt SELECT id FROM src; END',
+        "CREATE OR ALTER PROCEDURE [AS] @x NVARCHAR(100)=N'AS SELECT fake' WITH EXECUTE AS 'AS' AS BEGIN TRAN INSERT INTO tgt SELECT id FROM src COMMIT END",
+        '-- header\nCREATE PROCEDURE p AS\nBEGIN\nBEGIN TRAN\nINSERT INTO tgt SELECT id FROM src\nCOMMIT\nEND',
+    ])('reads the static procedure body and preserves original SQL: %s', sql => {
+        expect(flow(sql, 'TransactSQL')).toMatchObject({ reads: ['src'], writes: ['tgt'] });
+        const result = new ReferenceExtractor().extractReferencesWithStatus(sql, 'procedure.sql', 'TransactSQL');
+        expect([...new Set(result.references.map(reference => reference.tableName))].sort()).toEqual(['src', 'tgt']);
+        expect(result.warnings).toEqual([]);
+        expect(parseSqlBatch(sql, 'TransactSQL').queries.map(query => query.sql).join('\n')).toBe(sql);
+    });
+
+    it('keeps procedures in separate GO batches and reports original table locations', () => {
+        const sql = 'CREATE PROC p AS\nBEGIN TRAN\nINSERT INTO first_target SELECT id FROM first_source\nCOMMIT\nGO\nCREATE PROC q AS\nSELECT id FROM second_source';
+        expect(flow(sql, 'TransactSQL')).toMatchObject({ reads: ['first_source', 'second_source'], writes: ['first_target'] });
+        const result = new ReferenceExtractor().extractReferencesWithStatus(sql, 'procedures.sql', 'TransactSQL');
+        expect(result.warnings).toEqual([]);
+        expect(result.references).toEqual(expect.arrayContaining([
+            expect.objectContaining({ tableName: 'first_source', lineNumber: 3 }),
+            expect.objectContaining({ tableName: 'first_target', lineNumber: 3, referenceType: 'insert' }),
+            expect.objectContaining({ tableName: 'second_source', lineNumber: 7 }),
+        ]));
+    });
+
+    it('exposes unsupported procedure control flow instead of silently dropping its dependencies', () => {
+        const sql = 'CREATE PROC p @x INT AS IF @x > 0 INSERT INTO tgt SELECT id FROM src';
+        const result = new ReferenceExtractor().extractReferencesWithStatus(sql, 'procedure.sql', 'TransactSQL');
+        expect(result.references.map(reference => reference.tableName).sort()).toEqual(['src', 'tgt']);
+        expect(result.warnings.length).toBeGreaterThan(0);
+    });
+
     it.each([
         '-- Load orders\nDECLARE @x INT = 1;\nSELECT * FROM src;',
         '/* header */\nEXEC p;\nSELECT * FROM src;',

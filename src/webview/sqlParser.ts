@@ -8,7 +8,7 @@ import {
 import { regexFallbackParse } from './parser/dialects/fallback';
 import { annotateDatabricksNodes, collectDatabricksAnnotations, normalizeDatabricksIdentifiers, restoreDatabricksAst, rewriteDatabricksSyntax } from './parser/dialects/databricks';
 import { getParserGrammar } from '../shared/dialect';
-import { astifySql, prepareSqlAst } from './parser/astUtils';
+import { astifySql, getDeclarationQuery, prepareSqlAst } from './parser/astUtils';
 import {
     collapseSnowflakePaths,
     hasOracleHints,
@@ -76,7 +76,7 @@ import {
     tryParseSessionCommand,
     tryProcessDmlStatements
 } from './parser/statements';
-import { escapeRegex } from '../shared';
+import { escapeRegex, getSqlServerProcedureBodyStart } from '../shared';
 
 // Import types from centralized type definitions
 import {
@@ -1286,6 +1286,11 @@ function parseSqlForDialect(sql: string, dialect: SqlDialect, options: ParseOpti
     if (!sql || !sql.trim()) {
         return { nodes, edges, stats: context.stats, hints: context.hints, sql, columnLineage: [], tableUsage: new Map(), error: 'No SQL provided' };
     }
+    if (dialect === 'TransactSQL' && getSqlServerProcedureBodyStart(sql) !== null) {
+        context.hints.push({ type: 'info', message: 'Showing the procedure body as static data flow',
+            suggestion: 'These dependencies describe the procedure body. Creating the procedure does not execute its data statements.',
+            category: 'best-practice', severity: 'low' });
+    }
 
     const bulkResult = tryParseBulkDataStatement({
         context,
@@ -1501,7 +1506,7 @@ function parseSqlForDialect(sql: string, dialect: SqlDialect, options: ParseOpti
 
         // Extract the inner SELECT from DDL statements (CREATE/REPLACE VIEW, CREATE TABLE AS SELECT)
         // so column lineage and performance analysis can operate on the SELECT's structure
-        let innerSelectStmt = statements[0];
+        let innerSelectStmt = getDeclarationQuery(statements[0]) ?? statements[0];
         if (innerSelectStmt && innerSelectStmt.type?.toLowerCase() === 'create') {
             if (innerSelectStmt.select) {
                 innerSelectStmt = innerSelectStmt.select;
@@ -1698,6 +1703,13 @@ function processStatement(context: ParserContext, stmt: any, nodes: FlowNode[], 
     try {
         if (context.statementType === 'select') {
             return processSelect(context, stmt, nodes, edges);
+        }
+        const declaration = getDeclarationQuery(stmt);
+        if (declaration) {
+            const root = processSelect(context, declaration, nodes, edges);
+            const node = nodes.find(node => node.id === root);
+            if (node) { node.label = 'DECLARE'; node.description = 'Variable initialization'; }
+            return root;
         }
 
         // For non-SELECT, create a simple representation

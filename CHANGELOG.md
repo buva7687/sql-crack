@@ -12,7 +12,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Automatic detection of Databricks SQL, and a hint to switch to Databricks when its syntax appears under another dialect.
 
 ### Fixed
-- Keep large SQL Flow graphs responsive with a linear-time layered layout above 1,000 nodes or 1,000 edges, preserving layout direction, node spacing and cycles and keeping each table next to the join that uses it.
+- Include scalar subqueries in T-SQL variable initializers in SQL Flow and Workspace dependencies. Parse static procedure bodies around transaction commands without losing read/write roles or source locations; unsupported IF/WHILE control flow now reports partial analysis.
+- Keep large SQL Flow graphs responsive with a faster layered layout above 1,000 nodes or 1,000 edges, preserving layout direction, node spacing and cycles and keeping each table next to the join that uses it.
 - Reduce Workspace worker transfers and cached indexes by omitting unused query input/output summaries while retaining column lineage. Reuse column-flow adjacency maps until the graph is rebuilt.
 - Remove complete file URIs before embedded workspace paths in portable exports, including Windows UNC paths.
 - Keep all SQL grammar parsing out of the Workspace lineage fallback on the extension host. Recover CTE declaration names without an unbounded grammar call.

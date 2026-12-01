@@ -48,6 +48,26 @@ exports.run = async () => {
   console.log('SQL Crack browser DOM, preview race, and PNG smoke checks passed');
   const {Worker} = require('worker_threads');
   const path = require('path');
+  for (const [source, tables] of [
+    ['DECLARE @x INT = (SELECT MAX(id) FROM src)', ['src']],
+    ['CREATE PROC p AS BEGIN TRAN INSERT INTO tgt SELECT * FROM src COMMIT', ['src', 'tgt']]
+  ]) {
+    await new Promise((resolve, reject) => {
+      const worker = new Worker(path.join(extension.extensionPath, 'dist/workspace.worker.js'));
+      const timeout = setTimeout(() => {worker.terminate(); reject(new Error('T-SQL worker smoke timed out'));}, 10000);
+      worker.once('error', error => {clearTimeout(timeout); worker.terminate(); reject(error);});
+      worker.once('message', message => {
+        clearTimeout(timeout); worker.terminate();
+        try {
+          assert.deepStrictEqual(message.result.references.map(reference => reference.tableName).sort(), tables);
+          assert.deepStrictEqual(message.result.warnings, []);
+          resolve();
+        } catch (error) {reject(error);}
+      });
+      worker.postMessage({sql: source, filePath: '/tsql-smoke.sql', dialect: 'TransactSQL'});
+    });
+  }
+  console.log('SQL Crack T-SQL declaration and procedure worker checks passed');
   await new Promise((resolve, reject) => {
     const worker = new Worker(path.join(extension.extensionPath, 'dist/workspace.worker.js'));
     let heartbeats = 0;

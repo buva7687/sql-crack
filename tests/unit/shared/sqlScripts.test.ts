@@ -1,6 +1,15 @@
 import { maskSqlServerSessionStatements, splitSqlServerSessionStatements } from '../../../src/shared';
 
 describe('SQL Server session boundaries', () => {
+    it('retains offsets while masking a quoted procedure header and its transaction commands', () => {
+        const sql = "-- header\nCREATE OR ALTER PROCEDURE [AS] @x INT = 1 WITH EXECUTE AS 'AS' AS\nBEGIN TRAN\nINSERT INTO tgt SELECT id FROM src\nCOMMIT\nEND";
+        const masked = maskSqlServerSessionStatements(sql);
+        expect(masked).toHaveLength(sql.length);
+        expect(masked.split('\n')).toHaveLength(sql.split('\n').length);
+        expect(masked.indexOf('INSERT')).toBe(sql.indexOf('INSERT'));
+        expect(masked).toContain('INSERT INTO tgt SELECT id FROM src');
+        expect(masked).not.toMatch(/PROCEDURE|EXECUTE|BEGIN|COMMIT|END/);
+    });
     it.each([
         'BEGIN TRANSACTION\nINSERT INTO tgt SELECT id FROM src\nCOMMIT',
         'BEGIN; INSERT INTO tgt SELECT id FROM src; COMMIT;',

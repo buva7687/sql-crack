@@ -3,6 +3,7 @@ import { blankPostgresOnly, dialectSupportsBackslashEscapes, dialectSupportsHash
 import { normalizeDialect } from './dialect';
 import { annotateSqlIdentifiers, tokenizeSqlIdentifiers } from './sqlIdentifiers';
 import { annotateLambdaParameters } from './lambdaParameters';
+import { getSqlServerProcedureBodyStart, maskSqlServerSessionStatements } from './sqlScripts';
 import type { Parser } from 'node-sql-parser';
 
 /** Parse escaped T-SQL bracket identifiers through request-local, collision-free names. */
@@ -14,6 +15,23 @@ export function astifySql(parser: Pick<Parser, 'astify'>, sql: string, database:
         bracketIdentifiers: dialect === 'TransactSQL' || dialect === 'SQLite',
         hashComments: dialectSupportsHashComments(dialect),
     });
+    if (dialect === 'TransactSQL' && getSqlServerProcedureBodyStart(sql) !== null) {
+        // Parse the static body, preserving offsets and the caller's original SQL.
+        const body = maskSqlServerSessionStatements(sql).split('');
+        const structural = maskSqlCommentsPreservingPositions(body.join(''), { maskQuotedText: true, backslashEscapes: false, hashComments: false });
+        let hasCode = false;
+        for (let index = 0; index < structural.length; index++) {
+            if (structural[index] === ';') {
+                // Session-only spans leave empty delimiters that this grammar rejects.
+                if (!hasCode) { body[index] = ' '; }
+                hasCode = false;
+            } else if (/\S/.test(structural[index])) { hasCode = true; }
+        }
+        return astifySql(parser, body.join(''), database);
+    }
+    if (dialect === 'TransactSQL' && /^\s*(?:IF|WHILE)\b/i.test(masked)) {
+        throw new Error('Procedural control flow requires partial dependency analysis');
+    }
     if (dialect === 'PostgreSQL') { sql = blankPostgresOnly(sql); }
     if (/^\s*EXPLAIN\b/i.test(masked)) {
         const query = /\b(?:SELECT|WITH|INSERT|UPDATE|DELETE)\b/i.exec(masked);
@@ -91,6 +109,14 @@ export function astifySql(parser: Pick<Parser, 'astify'>, sql: string, database:
         return value;
     };
     return restore(ast);
+}
+
+/** Expose declaration initializer expressions to ordinary SELECT dependency traversal. */
+export function getDeclarationQuery(statement: any): any | null {
+    if (statement?.type?.toLowerCase() !== 'declare' || !Array.isArray(statement.declare)) { return null; }
+    const columns = statement.declare.filter((item: any) => item.definition?.value !== undefined && item.definition.value !== null)
+        .map((item: any) => ({ type: 'expr', expr: item.definition.value, as: `${item.at || ''}${item.name}` }));
+    return columns.length ? { type: 'select', columns, from: [] } : null;
 }
 
 /**

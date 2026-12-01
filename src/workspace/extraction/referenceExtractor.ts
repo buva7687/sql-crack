@@ -21,6 +21,7 @@ import { TransformExtractor } from './transformExtractor';
 import { countStartsAtOrBefore, dialectSupportsBackslashEscapes, dialectSupportsHashComments, escapeRegex, getDollarQuoteDelimiterAt, getSetOperationTree, isLambdaParameterRef, maskSqlCommentsPreservingPositions, quotedStringAllowsBackslashEscapes, TextOffsetIndex, unwrapIdentifierValue } from '../../shared';
 import type { SetOperationTree, StripSqlCommentsOptions } from '../../shared';
 import { selectMultiTableUpdateTargets } from '../../shared/dmlTargets';
+import { getDeclarationQuery } from '../../shared';
 import { parseWorkspaceStatement, preprocessSqlForWorkspaceParsing } from '../parserConfig';
 import { collectBacktickIdentifiers, collectLateralViewColumns } from '../../webview/parser/dialects/databricks';
 import type { LateralViewColumns } from '../../webview/parser/dialects/databricks';
@@ -740,6 +741,8 @@ export class ReferenceExtractor {
     }
 
     private getAnalysisSelectStatement(statement: AstStatement): AstSelectStatement | null {
+        const declaration = getDeclarationQuery(statement);
+        if (declaration) { return declaration; }
         if (statement?.type?.toLowerCase() === 'select') {
             return statement as AstSelectStatement;
         }
@@ -992,6 +995,11 @@ export class ReferenceExtractor {
         const stmtType = stmt.type.toLowerCase();
 
         switch (stmtType) {
+            case 'declare': {
+                const declaration = getDeclarationQuery(stmt);
+                if (declaration) { this.extractFromSelect(declaration, filePath, sql, references, aliasMap, depth, statementIndex); }
+                break;
+            }
             case 'select':
                 this.extractFromSelect(stmt, filePath, sql, references, aliasMap, depth, statementIndex);
                 break;
