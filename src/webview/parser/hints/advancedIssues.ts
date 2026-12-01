@@ -1,8 +1,8 @@
 import type { FlowEdge, FlowNode, SqlDialect } from '../../types';
 import type { ParserContext } from '../context';
-import { dialectSupportsBackslashEscapes, dialectSupportsHashComments, escapeRegex, getSqlIdentifierKey, getSqlRelationIdentifiers, maskSqlCommentsPreservingPositions, stripSqlComments, tokenizeSqlIdentifiers } from '../../../shared';
+import { dialectSupportsBackslashEscapes, dialectSupportsHashComments, escapeRegex, getSqlIdentifierKey, getSqlRelationIdentifiers, maskSqlCommentsPreservingPositions, tokenizeSqlIdentifiers } from '../../../shared';
 import type { SqlIdentifier } from '../../../shared';
-import { maskStringsAndComments } from '../dialects/preprocessing';
+import { maskStringsAndComments, stripSqlComments } from '../dialects/preprocessing';
 
 /** Extract the bare CTE name from a label like "WITH foo" or "WITH RECURSIVE foo" */
 function extractCteName(label: string): string {

@@ -7,6 +7,66 @@ import type { Parser } from 'node-sql-parser';
 
 /** Parse escaped T-SQL bracket identifiers through request-local, collision-free names. */
 export function astifySql(parser: Pick<Parser, 'astify'>, sql: string, database: string): ReturnType<Parser['astify']> {
+    const dialect = normalizeDialect(database);
+    const masked = maskSqlCommentsPreservingPositions(sql, {
+        maskQuotedText: true,
+        backslashEscapes: dialectSupportsBackslashEscapes(dialect),
+        bracketIdentifiers: dialect === 'TransactSQL' || dialect === 'SQLite',
+        hashComments: dialectSupportsHashComments(dialect),
+    });
+    if (dialect === 'PostgreSQL') {
+        // ONLY is a relation modifier, not a table or its alias. Keep offsets
+        // stable so identifier annotations still refer to the original source.
+        for (const match of masked.matchAll(/\b(?:FROM|JOIN|UPDATE)\s+(ONLY)\b/gi)) {
+            const start = match.index + match[0].lastIndexOf(match[1]);
+            sql = sql.slice(0, start) + ' '.repeat(match[1].length) + sql.slice(start + match[1].length);
+        }
+    }
+    if (/^\s*EXPLAIN\b/i.test(masked)) {
+        const query = /\b(?:SELECT|WITH|INSERT|UPDATE|DELETE)\b/i.exec(masked);
+        if (query) { sql = ' '.repeat(query.index) + sql.slice(query.index); }
+    }
+    if (dialect === 'TransactSQL' && /^\s*WITH\b/i.test(masked)) {
+        // Move only a top-level WITH ... INSERT header. The grammar accepts
+        // INSERT ... WITH ... SELECT, retaining native T-SQL expressions.
+        let depth = 0;
+        let insertStart = -1;
+        for (const token of masked.matchAll(/[()]|\b(?:INSERT|SELECT)\b/gi)) {
+            if (token[0] === '(') { depth++; }
+            else if (token[0] === ')') { depth--; }
+            else if (depth === 0 && token[0].toUpperCase() === 'INSERT') { insertStart = token.index; }
+            else if (depth === 0 && insertStart >= 0) {
+                return astifySql(parser, sql.slice(insertStart, token.index) + sql.slice(0, insertStart) + sql.slice(token.index), database);
+            }
+        }
+    }
+    if (dialect === 'BigQuery') {
+        if (/^\s*DELETE\s+FROM\b/i.test(masked)) {
+            const match = /^\s*DELETE\s+(FROM)\b/i.exec(masked)!;
+            const start = match.index + match[0].lastIndexOf(match[1]);
+            sql = sql.slice(0, start) + ' '.repeat(4) + sql.slice(start + 4);
+        }
+        if (/^\s*UPDATE\b/i.test(masked)) {
+            let depth = 0;
+            for (const token of masked.matchAll(/[()]|\bFROM\b/gi)) {
+                if (token[0] === '(') { depth++; }
+                else if (token[0] === ')') { depth--; }
+                else if (depth === 0) {
+                    const ast = parser.astify(sql, { database }) as any;
+                    const source = parser.astify('SELECT * ' + sql.slice(token.index), { database }) as any;
+                    ast.from = source.from;
+                    return ast;
+                }
+            }
+        }
+    }
+    if (dialect === 'Trino') {
+        try { return parser.astify(sql, { database }); }
+        catch (error) {
+            if (/\bEXISTS\s*\(/i.test(masked)) { return parser.astify(sql, { database: 'postgresql' }); }
+            throw error;
+        }
+    }
     if (normalizeDialect(database) !== 'TransactSQL' || !sql.includes(']]')) { return parser.astify(sql, { database }); }
     const identifiers = new Map<string, string>();
     const source = sql.toLowerCase();

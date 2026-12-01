@@ -512,7 +512,7 @@ describe('LineageBuilder', () => {
             expect([...builder.nodes.values()].find(node => node.type === 'cte' && node.name === 'recent_orders')!.type).toBe('cte');
         });
 
-        it('logs parser fallback when CTE AST parsing fails and regex extraction is used', async () => {
+        it('recovers malformed CTE declarations without attempting the grammar', async () => {
             const debugSpy = jest.spyOn(logger, 'debug').mockImplementation(() => {});
             (mockedFs.promises.readFile as jest.Mock).mockResolvedValue('WITH broken AS (SELECT FROM) SELECT *');
 
@@ -523,7 +523,8 @@ describe('LineageBuilder', () => {
             const builder = new LineageBuilder();
             await builder.buildFromIndexAsync(index);
 
-            expect(debugSpy).toHaveBeenCalledWith(expect.stringContaining('using regex fallback'));
+            expect([...builder.nodes.values()]).toEqual(expect.arrayContaining([expect.objectContaining({ type: 'cte', name: 'broken' })]));
+            expect(debugSpy).not.toHaveBeenCalled();
             debugSpy.mockRestore();
         });
 
@@ -927,6 +928,16 @@ describe('LineageBuilder', () => {
     });
 
     describe('extractCTEsWithRegex', () => {
+        it('recovers quoted fallback declarations and column lists without mistaking literal WITH text for SQL', async () => {
+            const sql = `WITH "quoted cte"("a)", b) AS (SELECT 'WITH fake AS (SELECT 1)' AS x),
+                [escaped]]name](id) AS (SELECT 1) SELECT * FROM "quoted cte";`;
+            (mockedFs.promises.readFile as jest.Mock).mockResolvedValue(sql);
+            const builder = new LineageBuilder();
+            await builder.buildFromIndexAsync(makeIndex([], new Map([['quoted.sql', makeFileAnalysis('quoted.sql')]])));
+            expect([...builder.nodes.values()].filter(node => node.type === 'cte').map(node => node.name).sort())
+                .toEqual(['escaped]name', 'quoted cte']);
+        });
+
         const cteNamesFor = async (sql: string, dialect?: string): Promise<string[]> => {
             (mockedFs.promises.readFile as jest.Mock).mockResolvedValue(sql);
             const index = makeIndex([], new Map([['dialect.sql', makeFileAnalysis('dialect.sql', [], [])]]));
@@ -948,7 +959,7 @@ describe('LineageBuilder', () => {
             expect(await cteNamesFor(sql)).toEqual(['real_cte']);
         });
 
-        it('parses only WITH statements, one statement at a time', async () => {
+        it('extracts CTE declarations without running the grammar on the host', async () => {
             const { Parser } = jest.requireActual('node-sql-parser');
             const astifySpy = jest.spyOn(Parser.prototype, 'astify');
             const views = Array.from({ length: 50 }, (_, index) =>
@@ -966,12 +977,9 @@ describe('LineageBuilder', () => {
                 const builder = new LineageBuilder();
                 await builder.buildFromIndexAsync(index);
 
-                // Column-list CTEs are only recoverable from the AST.
+                // The bounded declaration scanner also handles explicit column lists.
                 expect([...builder.nodes.values()].find(node => node.type === 'cte' && node.name === 'q')).toEqual(expect.objectContaining({ name: 'q' }));
-                expect(astifySpy).toHaveBeenCalled();
-                for (const [input] of astifySpy.mock.calls) {
-                    expect(String(input)).toMatch(/^\s*WITH q/);
-                }
+                expect(astifySpy).not.toHaveBeenCalled();
             } finally {
                 astifySpy.mockRestore();
             }

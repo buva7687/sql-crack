@@ -14,7 +14,7 @@ describe('truncateCodePoints', () => {
 describe('stripSqlComments', () => {
     it('preserves comment markers after a MySQL backslash-escaped quote', () => {
         const sql = String.raw`SELECT 'it\'s -- literal /* text */' FROM orders -- real comment`;
-        expect(stripSqlComments(sql)).toBe(String.raw`SELECT 'it\'s -- literal /* text */' FROM orders  `);
+        expect(stripSqlComments(sql, { backslashEscapes: true })).toBe(String.raw`SELECT 'it\'s -- literal /* text */' FROM orders  `);
     });
 
     it.each([
@@ -23,7 +23,7 @@ describe('stripSqlComments', () => {
         'SELECT "col""--name" FROM orders -- comment',
         'SELECT `col``--name` FROM orders -- comment',
     ])('preserves escaped identifiers in %s', sql => {
-        expect(stripSqlComments(sql)).toBe(sql.replace('-- comment', ' '));
+        expect(stripSqlComments(sql, { bracketIdentifiers: true })).toBe(sql.replace('-- comment', ' '));
     });
 
     it('treats backslashes as literal when disabled, but still honors PostgreSQL E strings', () => {
@@ -214,6 +214,12 @@ describe('maskSqlCommentsPreservingPositions', () => {
 });
 
 describe('getDollarQuoteDelimiterAt', () => {
+    it('handles many short dollar-quoted values on one line in linear time', () => {
+        const sql = 'SELECT ' + Array.from({ length: 20000 }, () => '$$body$$').join(', ');
+        const start = performance.now();
+        expect(stripSqlComments(sql)).toBe(sql);
+        expect(performance.now() - start).toBeLessThan(500);
+    });
     it('recognizes genuine opening delimiters', () => {
         expect(getDollarQuoteDelimiterAt('AS $$body$$', 3)).toBe('$$');
         expect(getDollarQuoteDelimiterAt('AS $tag$b$tag$', 3)).toBe('$tag$');

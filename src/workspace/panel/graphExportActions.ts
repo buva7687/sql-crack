@@ -4,6 +4,7 @@ import { WorkspaceDependencyGraph } from '../types';
 import { WorkspaceExportContext, buildWorkspaceExportFilename } from '../exportMetadata';
 import { buildWorkspaceGraphDot, buildWorkspaceGraphJsonExportData, buildWorkspaceGraphSvg } from './graphExportBuilders';
 import { generateWorkspaceMermaid } from '../exportUtils';
+import { preparePortableWorkspaceExport } from '../exportPrivacy';
 
 function hasExportableGraphData(graph: WorkspaceDependencyGraph): boolean {
     return Array.isArray(graph.nodes) && graph.nodes.length > 0 && Array.isArray(graph.edges);
@@ -36,7 +37,8 @@ async function saveTextContent(
         return;
     }
 
-    await vscode.workspace.fs.writeFile(uri, Buffer.from(content));
+    const exported = filters.JSON ? preparePortableWorkspaceExport(content, 'json') : content;
+    await vscode.workspace.fs.writeFile(uri, Buffer.from(exported));
     vscode.window.showInformationMessage(`Exported to ${uri.fsPath}`);
 }
 

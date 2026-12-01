@@ -6,6 +6,7 @@ import type {
     FlowNode
 } from '../../types';
 import { createFreshContext, type ParserContext } from '../context';
+import { maskStringsAndComments } from '../dialects/preprocessing';
 import { formatExpressionFromAst, getAstString } from '../extractors/columns';
 import { stripLeadingComments } from '../validation/splitting';
 
@@ -399,7 +400,7 @@ export function getStatementPresentation(stmt: any, statementType: string): Stat
             : `Create ${keyword.toLowerCase()}`;
     } else if (statementType === 'alter') {
         const keyword = stmt.keyword ? String(stmt.keyword).toUpperCase() : 'TABLE';
-        objectName = getObjectNames(stmt.table)[0] || '';
+        objectName = getObjectNames(stmt.table || stmt.view)[0] || '';
         label = objectName ? `ALTER ${keyword} ${objectName}` : `ALTER ${keyword}`;
         description = objectName
             ? `Alter ${keyword.toLowerCase()}: ${objectName}`
@@ -508,6 +509,7 @@ export function tryProcessDdlStatement(
                 ...getCreateTableOptionDetails(stmt)
             ];
             const referenceTables = collectReferenceTablesFromDefinitions(Array.isArray(stmt.create_definitions) ? stmt.create_definitions : []);
+            referenceTables.push(...getObjectNames(stmt.like?.table));
 
             nodes.push({
                 id: rootId,
@@ -528,6 +530,13 @@ export function tryProcessDdlStatement(
     }
 
     if (context.statementType === 'alter') {
+        if (stmt.keyword === 'view' && stmt.select && objectName) {
+            const sourceId = processSelect(context, stmt.select, nodes, edges);
+            nodes.push({ id: rootId, type: 'result', label: `ALTER VIEW ${objectName}`, description: `Alter view: ${objectName}`,
+                accessMode: 'write', operationType: 'ALTER', x: 0, y: 0, width: 220, height: 60 });
+            if (sourceId) { edges.push({ id: genId('e'), source: sourceId, target: rootId }); }
+            return rootId;
+        }
         const targetNames = getObjectNames(stmt.table);
         const targetName = targetNames[0] || objectName;
         if (!targetName) {
@@ -698,6 +707,7 @@ const SESSION_COMMAND_PATTERNS: Array<{
     { pattern: /^PRINT\s+(.+)/i, type: 'PRINT', description: (m) => `Print: ${m[1]}`, dialects: ['TransactSQL'] },
     { pattern: /^DECLARE\s+(.+)/i, type: 'DECLARE', description: (m) => `Declare: ${m[1]}` },
     { pattern: /^GO\s*$/i, type: 'GO', description: () => 'Batch separator', dialects: ['TransactSQL'] },
+    { pattern: /^END\s*;?\s*$/i, type: 'END', description: () => 'End block', dialects: ['TransactSQL'] },
     { pattern: /^\\(\w+)\s*(.*)/i, type: 'PSQL COMMAND', description: (m) => `psql: \\${m[1]} ${m[2]}`, dialects: ['PostgreSQL'] },
     { pattern: /^LISTEN\s+(\S+)/i, type: 'LISTEN', description: (m) => `Listen to channel: ${m[1]}`, dialects: ['PostgreSQL'] },
     { pattern: /^NOTIFY\s+(\S+)/i, type: 'NOTIFY', description: (m) => `Notify channel: ${m[1]}`, dialects: ['PostgreSQL'] },
@@ -744,12 +754,18 @@ const SESSION_COMMAND_PATTERNS: Array<{
     { pattern: /^\/\*[\s\S]*\*\/$/i, type: 'COMMENT', description: () => 'SQL block comment' },
 ];
 
+function hasEmbeddedDataStatement(sql: string): boolean {
+    if (!/^(?:EXPLAIN|BEGIN|DECLARE|EXEC(?:UTE)?|PRINT|USE|COMMIT|ROLLBACK)\b/i.test(sql)) { return false; }
+    return /(?<![\w@$#.])(?:SELECT|WITH|INSERT|UPDATE|DELETE|CREATE|ALTER|DROP|TRUNCATE)\b/i.test(maskStringsAndComments(sql));
+}
+
 export function tryParseSessionCommand(
     context: ParserContext,
     sql: string,
     genId: (prefix: string) => string
 ): ParseResult | null {
     const trimmedSql = stripLeadingComments(sql);
+    if (hasEmbeddedDataStatement(trimmedSql)) { return null; }
 
     for (const cmd of SESSION_COMMAND_PATTERNS) {
         const match = trimmedSql.match(cmd.pattern);
@@ -793,6 +809,7 @@ export function tryParseSessionCommand(
 
 export function getSessionCommandInfo(sql: string, dialect: SqlDialect): { type: string; description: string } | null {
     const trimmedSql = stripLeadingComments(sql);
+    if (hasEmbeddedDataStatement(trimmedSql)) { return null; }
 
     for (const cmd of SESSION_COMMAND_PATTERNS) {
         const match = trimmedSql.match(cmd.pattern);

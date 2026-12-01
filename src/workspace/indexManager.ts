@@ -22,7 +22,7 @@ import { normalizeAdvancedLimit } from '../shared/limits';
 import { getQualifiedKey, IdentifierQualification, normalizeIdentifier } from './identifiers';
 import { logger } from '../logger';
 
-const INDEX_VERSION = 14; // Rebuild analyses that could omit MERGE references inside blocks
+const INDEX_VERSION = 15; // Rebuild analyses for corrected statement and subquery extraction
 const DEFAULT_AUTO_INDEX_THRESHOLD = 50;
 const DEFAULT_CACHE_TTL_HOURS = 24;
 const DEFAULT_MAX_CACHE_BYTES = 4 * 1024 * 1024; // 4MB safety limit for workspaceState
@@ -969,6 +969,10 @@ export class IndexManager {
 
         // Recreate watcher when settings change
         this._configDisposable = vscode.workspace.onDidChangeConfiguration(e => {
+            if (e.affectsConfiguration('sqlCrack.advanced.cacheTTLHours')
+                && vscode.workspace.getConfiguration('sqlCrack.advanced').get<number>('cacheTTLHours', DEFAULT_CACHE_TTL_HOURS) === 0) {
+                void this.enqueuePersist(undefined).catch(error => logger.warn(`[IndexManager] Failed to remove disabled cache: ${String(error)}`));
+            }
             if (e.affectsConfiguration('sqlCrack.additionalFileExtensions')) {
                 this.disposeFileWatcherResources();
                 this.fileWatcher = vscode.workspace.createFileSystemWatcher(this.getWatcherGlob());
@@ -1124,6 +1128,7 @@ export class IndexManager {
 
         // If TTL is 0, caching is disabled
         if (cacheTTLHours === 0) {
+            await this.enqueuePersist(undefined);
             logger.debug('[IndexManager] Caching disabled (TTL=0) - rebuilding index');
             this._lastCacheState = 'disabled';
             return null;
@@ -1392,6 +1397,11 @@ export class IndexManager {
 
     private async persistIndex(allowDisposed = false): Promise<void> {
         if ((!allowDisposed && this._disposed) || !this.index) {return;}
+        const ttl = vscode.workspace.getConfiguration('sqlCrack.advanced').get<number>('cacheTTLHours', DEFAULT_CACHE_TTL_HOURS);
+        if (normalizeAdvancedLimit(ttl, DEFAULT_CACHE_TTL_HOURS, 0, 168) === 0) {
+            await this.enqueuePersist(undefined);
+            return;
+        }
 
         // Convert Maps to arrays for JSON serialization
         const serializable: SerializedWorkspaceIndex = {

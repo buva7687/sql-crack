@@ -2,6 +2,16 @@ import * as vscode from 'vscode';
 import { VisualizationPanel } from '../../src/visualizationPanel';
 
 describe('VisualizationPanel behavior', () => {
+    it.each(['below', '', 'file:///private', undefined, { location: 'tab' }])('refuses an invalid view location (%p)', async location => {
+        const update = jest.fn().mockResolvedValue(undefined);
+        const original = vscode.workspace.getConfiguration;
+        (vscode.workspace as any).getConfiguration = jest.fn(() => ({ update }));
+        try {
+            await (VisualizationPanel.prototype as any)._changeViewLocation.call({}, location);
+            expect(update).not.toHaveBeenCalled();
+        } finally { (vscode.workspace as any).getConfiguration = original; }
+    });
+
     beforeEach(() => {
         jest.clearAllMocks();
         (vscode as any).__resetMockConfig?.();

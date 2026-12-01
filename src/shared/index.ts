@@ -34,6 +34,7 @@ export type { StripSqlCommentsOptions } from './stringUtils';
 export { astifySql, unwrapIdentifierValue } from './astUtils';
 export { isLambdaParameterRef } from './lambdaParameters';
 export { getQueryScopeOffsets, visitQueryScopes } from './queryScopes';
+export { splitSqlServerSessionStatements, maskSqlServerSessionStatements } from './sqlScripts';
 export { getAstIdentifier, getColumnQualifier, getProjectionIdentifier, getRelationIdentifiers, getSqlIdentifierKey, getSqlRelationIdentifiers, getStarQualifier, tokenizeSqlIdentifiers } from './sqlIdentifiers';
 export type { SqlIdentifier } from './sqlIdentifiers';
 export { getSetOperationTree } from './setOperations';

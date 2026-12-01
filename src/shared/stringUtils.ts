@@ -168,7 +168,7 @@ export interface StripSqlCommentsOptions {
     preserveHashTempIdentifiers?: boolean;
     /**
      * Set false for dialects where `\` is an ordinary character inside quotes
-     * (see `dialectSupportsBackslashEscapes`). Defaults to true.
+     * (see `dialectSupportsBackslashEscapes`). The masker defaults to true; comment stripping defaults to false.
      */
     backslashEscapes?: boolean;
     /**
@@ -176,13 +176,12 @@ export interface StripSqlCommentsOptions {
      * comment (see `dialectSupportsHashComments`). Defaults to true.
      */
     hashComments?: boolean;
-    /** Set false where square brackets delimit expressions rather than identifiers. Defaults to true. */
+    /** Square brackets delimit identifiers in SQL Server/SQLite. Stripping defaults to false, masking to true. */
     bracketIdentifiers?: boolean;
 }
 
 const DOLLAR_QUOTE_DELIMITER_PATTERN = /^\$(?:[_\p{L}][_\p{L}\p{M}\p{N}]*)?\$/u;
 const SQL_IDENTIFIER_CONTINUATION_PATTERN = /[_$\p{L}\p{M}\p{N}]/u;
-const DELIMITER_DIRECTIVE_PATTERN = /^[ \t]*DELIMITER[ \t]+$/i;
 
 function getPreviousCodePoint(sql: string, offset: number): string {
     if (offset <= 0) {
@@ -224,12 +223,14 @@ export function getDollarQuoteDelimiterAt(sql: string, offset: number): string |
     if (!delimiter) {
         return null;
     }
-    const lineStart = Math.max(
-        sql.lastIndexOf('\n', offset - 1),
-        sql.lastIndexOf('\r', offset - 1)
-    ) + 1;
-    if (DELIMITER_DIRECTIVE_PATTERN.test(sql.slice(lineStart, offset))) {
-        return null;
+    // Inspect the immediate prefix rather than searching back to the start
+    // of a potentially huge line for every dollar-quoted literal.
+    let prefixEnd = offset;
+    while (prefixEnd > 0 && /[ \t]/.test(sql[prefixEnd - 1])) { prefixEnd--; }
+    if (prefixEnd < offset && sql.slice(Math.max(0, prefixEnd - 9), prefixEnd).toUpperCase() === 'DELIMITER') {
+        let lineStart = prefixEnd - 9;
+        while (lineStart > 0 && /[ \t]/.test(sql[lineStart - 1])) { lineStart--; }
+        if (lineStart === 0 || sql[lineStart - 1] === '\n' || sql[lineStart - 1] === '\r') { return null; }
     }
 
     return delimiter;
@@ -353,6 +354,8 @@ export function maskSqlCommentsPreservingPositions(
  * Supports nested block comments used by PostgreSQL.
  */
 export function stripSqlComments(sql: string, options: StripSqlCommentsOptions = {}): string {
+    // Without a dialect, use standard SQL quoting. Parser callers supply their rules.
+    options = { backslashEscapes: false, bracketIdentifiers: false, ...options };
     const len = sql.length;
     let out = '';
     let i = 0;

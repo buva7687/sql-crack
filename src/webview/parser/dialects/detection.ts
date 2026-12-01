@@ -238,7 +238,7 @@ export function detectDialectSyntaxPatterns(sql: string): {
         hasDatabricksFileSource: /\b(?:READ_FILES|READ_KAFKA|CLOUD_FILES)\s*\(|\bFILEFORMAT\s*=/i.test(maskedSql),
         // Trino spells Iceberg time travel FOR VERSION AS OF; Delta omits FOR.
         hasDatabricksTimeTravel: /(?<!\bFOR\s+)\b(?:VERSION|TIMESTAMP)\s+AS\s+OF\b|[\w"`]@v\d+\b/i.test(maskedSql),
-        hasDatabricksCommand: /^\s*(?:USE\s+CATALOG|(?:DESCRIBE|DESC)\s+(?:HISTORY|DETAIL)|OPTIMIZE\s+(?!TABLE\b)[\w"`]|VACUUM\s+\S+\s+(?:RETAIN|DRY\s+RUN)\b|RESTORE\s+TABLE)/im.test(maskedSql),
+        hasDatabricksCommand: /^[ \t]*(?:USE\s+CATALOG|(?:DESCRIBE|DESC)\s+(?:HISTORY|DETAIL)|OPTIMIZE\s+(?!TABLE\b)[\w"`]|VACUUM\s+\S+\s+(?:RETAIN|DRY\s+RUN)\b|RESTORE\s+TABLE)/im.test(maskedSql),
         hasDatabricksReplaceWhere: /\bINSERT\s+INTO\s+\S+\s+REPLACE\s+(?:WHERE|USING)\b/i.test(maskedSql),
         // Liquid clustering always takes a parenthesized list, AUTO or NONE.
         hasDatabricksClusterBy: /\bCLUSTER\s+BY\s*(?:\(|AUTO\b|NONE\b)/i.test(maskedSql),

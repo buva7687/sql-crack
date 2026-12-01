@@ -500,7 +500,7 @@ export function tryProcessDmlStatements(args: ProcessDmlStatementsArgs): string 
             }
         }
 
-        const whereSelects = extractSelectSubqueriesFromExpression(stmt.where);
+        const whereSelects = extractSelectSubqueriesFromExpression([stmt.where, stmt.set]);
         for (const whereSelect of whereSelects) {
             const whereSourceRootId = processSelect(context, whereSelect, nodes, edges);
             if (whereSourceRootId) {
@@ -625,7 +625,13 @@ function getInsertLikeSelectAst(stmt: any): any | null {
     if (!stmt || (stmt.type?.toLowerCase() !== 'insert' && stmt.type?.toLowerCase() !== 'replace')) { return null; }
     const values = stmt.values;
     if (!values || typeof values !== 'object') { return null; }
-    if (values.type?.toLowerCase() !== 'select') { return null; }
+    if (values.type?.toLowerCase() !== 'select') {
+        const subqueries = extractSelectSubqueriesFromExpression(values);
+        if (!subqueries.length) { return null; }
+        return buildSyntheticSelectFromFromItems(subqueries.map((ast, index) => ({
+            expr: { ast }, as: `value_subquery_${index + 1}`,
+        })));
+    }
     return values;
 }
 

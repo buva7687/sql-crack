@@ -23,6 +23,7 @@ import { LineageView } from '../ui/lineageView';
 import { ImpactView } from '../ui/impactView';
 import { ViewMode } from '../ui/types';
 import { logger } from '../../logger';
+import { preparePortableWorkspaceExport } from '../exportPrivacy';
 import type {
     WorkspaceWebviewMessage,
     WorkspaceHostMessage,
@@ -1312,7 +1313,7 @@ export class MessageHandler {
 
         if (!uri) { return; }
 
-        await vscode.workspace.fs.writeFile(uri, Buffer.from(JSON.stringify(payload, null, 2)));
+        await vscode.workspace.fs.writeFile(uri, Buffer.from(preparePortableWorkspaceExport(JSON.stringify(payload), 'json')));
         const resolutionNote = resolvedId ? '' : ' (exported without lineage links)';
         vscode.window.showInformationMessage(`Exported lineage for "${nodeLabel}" to ${uri.fsPath}${resolutionNote}`);
     }

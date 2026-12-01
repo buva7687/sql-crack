@@ -1479,6 +1479,9 @@ function parseSqlForDialect(sql: string, dialect: SqlDialect, options: ParseOpti
         for (const stmt of statements) {
             processStatement(context, stmt, nodes, edges);
         }
+        if (nodes.length === 0 && statements.length > 0) {
+            throw new Error('The parser returned an unsupported statement shape; showing partial analysis');
+        }
         if (databricksAnnotations) { annotateDatabricksNodes(nodes, databricksAnnotations); }
 
         // Calculate complexity

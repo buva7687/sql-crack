@@ -1,7 +1,6 @@
 // Lineage Builder - Build lineage graph from workspace index
 
 import * as fs from 'fs';
-import { astifySql } from '../../shared';
 import { logger } from '../../logger';
 import { getStatementRelations, isQueryBackedTable } from '../statementRelations';
 import {
@@ -28,12 +27,6 @@ import {
     ColumnLineageEdge
 } from './types';
 
-type NodeSqlParserInstance = {
-    astify: (sql: string, options?: { database?: string }) => any;
-};
-type NodeSqlParserCtor = new () => NodeSqlParserInstance;
-
-let cachedSqlParserCtor: NodeSqlParserCtor | null | undefined;
 const MAX_PRELOAD_CONCURRENCY = 20;
 
 function getDefinitionKey(definition: SchemaDefinition): string {
@@ -217,94 +210,45 @@ function findCteDeclarations(
     maskedSql = maskSqlCommentsPreservingPositions(sql)
 ): Array<{ name: string; index: number }> {
     const declarations: Array<{ name: string; index: number }> = [];
-    const withPattern = /\b(WITH\s+(?:RECURSIVE\s+)?)(\w+)\s+AS\s*\(/gi;
-    let match: RegExpExecArray | null;
-
-    while ((match = withPattern.exec(maskedSql)) !== null) {
-        let cteName = match[2];
-        let nameIndex = match.index + match[1].length;
-        let openingIndex = match.index + match[0].lastIndexOf('(');
-
-        while (cteName) {
-            declarations.push({ name: cteName, index: nameIndex });
-
-            const closingIndex = findMatchingSqlParenthesis(maskedSql, openingIndex);
-            if (closingIndex < 0) {
-                break;
+    const withPattern = /\bWITH\b/gi;
+    const identifier = /"(?:[^"]|"")*"|`(?:[^`]|``)*`|\[(?:[^\]]|\]\])*\]|[\p{L}_][\p{L}\p{N}_$]*/uy;
+    const skipSpace = (start: number): number => {
+        let cursor = start;
+        // The structural view masks quoted names too. Stop at their opener
+        // and read the delimited identifier from the original SQL.
+        while (cursor < maskedSql.length && /\s/.test(maskedSql[cursor])
+            && !['"', '`', '[', "'"].includes(sql[cursor])) { cursor++; }
+        return cursor;
+    };
+    for (const match of maskedSql.matchAll(withPattern)) {
+        let cursor = skipSpace(match.index + match[0].length);
+        const recursive = /^RECURSIVE\b/i.exec(maskedSql.slice(cursor));
+        if (recursive) { cursor = skipSpace(cursor + recursive[0].length); }
+        for (;;) {
+            identifier.lastIndex = cursor;
+            const name = identifier.exec(sql);
+            if (!name) { break; }
+            const nameIndex = cursor;
+            const raw = name[0];
+            cursor = skipSpace(cursor + raw.length);
+            if (maskedSql[cursor] === '(') {
+                const columnsEnd = findMatchingSqlParenthesis(maskedSql, cursor);
+                if (columnsEnd < 0) { break; }
+                cursor = skipSpace(columnsEnd + 1);
             }
-
-            let nextIndex = closingIndex + 1;
-            while (nextIndex < maskedSql.length && /\s/.test(maskedSql[nextIndex])) {
-                nextIndex++;
-            }
-            if (maskedSql[nextIndex] !== ',') {
-                break;
-            }
-
-            nextIndex++;
-            while (nextIndex < maskedSql.length && /\s/.test(maskedSql[nextIndex])) {
-                nextIndex++;
-            }
-
-            const nextCteMatch = /^(\w+)\s+AS\s*\(/i.exec(maskedSql.slice(nextIndex));
-            if (!nextCteMatch) {
-                break;
-            }
-
-            cteName = nextCteMatch[1];
-            nameIndex = nextIndex;
-            openingIndex = nextIndex + nextCteMatch[0].lastIndexOf('(');
+            const body = /^AS\b\s*(?:(?:NOT\s+)?MATERIALIZED\s*)?\(/i.exec(maskedSql.slice(cursor));
+            if (!body) { break; }
+            const value = /^["`\[]/.test(raw)
+                ? raw.slice(1, -1).replace(/""/g, '"').replace(/``/g, '`').replace(/\]\]/g, ']') : raw;
+            declarations.push({ name: value, index: nameIndex });
+            const end = findMatchingSqlParenthesis(maskedSql, cursor + body[0].length - 1);
+            if (end < 0) { break; }
+            cursor = skipSpace(end + 1);
+            if (maskedSql[cursor] !== ',') { break; }
+            cursor = skipSpace(cursor + 1);
         }
     }
-
     return declarations;
-}
-
-const CTE_PARSE_DIALECTS = ['postgresql', 'mysql', 'transactsql', 'snowflake', 'bigquery'];
-
-/**
- * Top-level `;`-delimited statement ranges of comment-masked SQL. Semicolons
- * inside quoted strings, quoted identifiers, and dollar-quoted bodies do not
- * split statements.
- */
-function splitTopLevelStatementRanges(maskedSql: string): Array<{ start: number; end: number }> {
-    const ranges: Array<{ start: number; end: number }> = [];
-    let start = 0;
-    for (let index = 0; index < maskedSql.length; index++) {
-        const char = maskedSql[index];
-        const dollarQuotedEnd = skipDollarQuotedSqlToken(maskedSql, index);
-        if (dollarQuotedEnd !== null) {
-            index = dollarQuotedEnd - 1;
-            continue;
-        }
-        if (char === "'" || char === '"' || char === '`' || char === '[') {
-            index = skipQuotedSqlToken(maskedSql, index) - 1;
-            continue;
-        }
-        if (char === ';') {
-            ranges.push({ start, end: index });
-            start = index + 1;
-        }
-    }
-    if (start < maskedSql.length) {
-        ranges.push({ start, end: maskedSql.length });
-    }
-    return ranges;
-}
-
-function getNodeSqlParserCtor(): NodeSqlParserCtor | null {
-    if (cachedSqlParserCtor !== undefined) {
-        return cachedSqlParserCtor;
-    }
-    try {
-        const moduleRef = require('node-sql-parser') as Record<string, unknown>;
-        const parserCtor = moduleRef?.['Parser'];
-        cachedSqlParserCtor = typeof parserCtor === 'function' ? (parserCtor as NodeSqlParserCtor) : null;
-    } catch (error) {
-        cachedSqlParserCtor = null;
-        logger.debug('[LineageBuilder] node-sql-parser unavailable; CTE extraction will use regex fallback.');
-    }
-    return cachedSqlParserCtor;
 }
 
 export interface LineageBuilderOptions {
@@ -1256,91 +1200,10 @@ export class LineageBuilder implements LineageGraph {
         const maskedSql = maskSqlCommentsPreservingPositions(sql, this.sqlLexRules);
         const declarations = findCteDeclarations(sql, maskedSql);
         const lineStarts = buildSegmentStarts(sql, '\n');
-        const ParserCtor = getNodeSqlParserCtor();
-        if (!ParserCtor) {
-            this.extractCTEsWithRegex(sql, filePath, cteNames, declarations, lineStarts);
-            return;
-        }
-
-        const parser = new ParserCtor();
-        const cteLineNumbers = new Map<string, number>();
-        for (const declaration of declarations) {
-            const cteKey = declaration.name.toLowerCase();
-            if (!cteLineNumbers.has(cteKey)) {
-                cteLineNumbers.set(cteKey, countStartsAtOrBefore(lineStarts, declaration.index));
-            }
-        }
-
-        // Parse one statement at a time, and only statements that can carry a
-        // WITH clause. A whole-file astify is quadratic in node-sql-parser and
-        // one unparseable statement used to make every dialect attempt fail
-        // after re-parsing everything before it.
-        let failedStatements = 0;
-        for (const range of splitTopLevelStatementRanges(maskedSql)) {
-            if (!/\bWITH\b/i.test(maskedSql.slice(range.start, range.end))) {
-                continue;
-            }
-            const statementSql = sql.slice(range.start, range.end);
-            let parsedSuccessfully = false;
-            for (const dialect of CTE_PARSE_DIALECTS) {
-                try {
-                    const ast = astifySql(parser, statementSql, dialect);
-                    const statements = Array.isArray(ast) ? ast : [ast];
-                    for (const stmt of statements) {
-                        const localNames = new Map<string, {name: string; filePath: string; lineNumber: number}>();
-                        this.collectAstCteNames(stmt, filePath, localNames, cteLineNumbers);
-                        for (const [name, cte] of localNames) {
-                            const declaration = declarations.find(item => item.index >= range.start && item.index < range.end && item.name.toLowerCase() === name);
-                            const offset = declaration?.index ?? range.start;
-                            cteNames.set(`${offset}:${name}`, {...cte, lineNumber: countStartsAtOrBefore(lineStarts, offset)});
-                        }
-                    }
-                    parsedSuccessfully = true;
-                    break;
-                } catch {
-                    // Try next dialect
-                }
-            }
-            if (!parsedSuccessfully) {
-                failedStatements++;
-            }
-        }
-
-        if (failedStatements > 0) {
-            logger.debug(`[LineageBuilder] CTE parsing failed for ${failedStatements} statement(s) in ${filePath}; using regex fallback.`);
-        }
-
-        // Fallback to regex extraction
+        // Worker results normally provide CTEs. Legacy/fallback entries only
+        // need declaration names here; never run an unbounded SQL grammar on
+        // the extension host, even when the source is malformed.
         this.extractCTEsWithRegex(sql, filePath, cteNames, declarations, lineStarts);
-    }
-
-    private collectAstCteNames(
-        stmt: { type?: string; with?: unknown } | null | undefined,
-        filePath: string,
-        cteNames: Map<string, { name: string; filePath: string; lineNumber: number }>,
-        cteLineNumbers: Map<string, number>
-    ): void {
-        if (!stmt || typeof stmt.type !== 'string') {
-            return;
-        }
-        // Check for WITH clause in SELECT statements
-        if (stmt.type.toLowerCase() !== 'select' || !stmt.with) {
-            return;
-        }
-        const withClause = Array.isArray(stmt.with) ? stmt.with : [stmt.with];
-        for (const cte of withClause) {
-            const cteName = cte?.name?.value || cte?.name;
-            if (cteName && typeof cteName === 'string') {
-                const cteKey = cteName.toLowerCase();
-                if (!cteNames.has(cteKey)) {
-                    cteNames.set(cteKey, {
-                        name: cteName,
-                        filePath: filePath,
-                        lineNumber: cteLineNumbers.get(cteKey) ?? 1
-                    });
-                }
-            }
-        }
     }
 
     /**

@@ -240,7 +240,7 @@
           "default": 24,
           "minimum": 0,
           "maximum": 168,
-          "description": "Workspace index cache time-to-live in hours. Set to 0 to skip cached restore and force a rebuild when opening Workspace Dependencies. (Advanced)"
+          "description": "Workspace index cache time-to-live in hours. Set to 0 to disable local index caching, remove the saved index, and rebuild when opening Workspace Dependencies. (Advanced)"
         },
         "sqlCrack.gridStyle": {
           "type": "string",

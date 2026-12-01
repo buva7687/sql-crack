@@ -12,6 +12,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Automatic detection of Databricks SQL, and a hint to switch to Databricks when its syntax appears under another dialect.
 
 ### Fixed
+- Keep all SQL grammar parsing out of the Workspace lineage fallback on the extension host. Recover CTE declaration names without an unbounded grammar call.
+- Preserve PostgreSQL quoting and array syntax when stripping comments, while applying MySQL and SQL Server quote rules only in their dialects.
+- Preserve data statements after T-SQL session commands without semicolons, parse T-SQL WITH ... INSERT, and visualize queries wrapped in EXPLAIN.
+- Correct BigQuery DELETE targets and UPDATE FROM sources, PostgreSQL ONLY relations, scalar subquery sources in DML and CASE, Workspace REPLACE INTO, and additional ALTER VIEW, ARRAY and CREATE TABLE LIKE dependencies.
+- Restore performance hints for function-wrapped WHERE columns and IN, EXISTS and NOT IN subqueries using the parser's current AST shapes.
+- Avoid quadratic scans in Databricks compatibility rewrites, dialect detection, infix operator checks and PostgreSQL dollar-quote detection.
+- Disable and remove saved Workspace indexes when the cache TTL is zero, reject invalid view-location messages, and use project-relative paths in Workspace JSON and Markdown exports.
+- Update the development-only cross-spawn dependency to address its Windows command-injection advisory.
 - SQL Flow: Keep MERGE keywords inside literals and CTEs from changing the statement, source, or action shown in the graph.
 - Workspace Impact: Return to a fresh form and follow direct and transitive column dependencies.
 - Preserve quoted MERGE source identities and navigate to the correct USING relation when CTEs read same-named tables.

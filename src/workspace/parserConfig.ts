@@ -4,6 +4,7 @@ import type { Parser } from 'node-sql-parser';
 import { blankDatabricksUtilityStatements, markLateralViewColumns, restoreBacktickColumns } from '../webview/parser/dialects/databricks';
 import type { LateralViewColumns } from '../webview/parser/dialects/databricks';
 import { astifySql, prepareSqlAst } from '../shared/astUtils';
+import { maskSqlServerSessionStatements } from '../shared';
 
 export type SqlDialect = WebviewSqlDialect;
 
@@ -13,7 +14,8 @@ export type SqlDialect = WebviewSqlDialect;
  */
 export function preprocessSqlForWorkspaceParsing(sql: string, dialect: SqlDialect): { sql: string; hadJinja: boolean } {
     // Lineage depends on each CTE's original lexical scope.
-    const source = dialect === 'Databricks' ? blankDatabricksUtilityStatements(sql) : sql;
+    const source = dialect === 'Databricks' ? blankDatabricksUtilityStatements(sql)
+        : dialect === 'TransactSQL' ? maskSqlServerSessionStatements(sql) : sql;
     return preprocessForParsing(source, dialect, { hoistNestedCtes: false });
 }
 

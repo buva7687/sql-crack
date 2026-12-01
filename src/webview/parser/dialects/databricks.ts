@@ -209,19 +209,26 @@ const NON_OPERAND_KEYWORDS = new Set([
 
 /** True when the word at [start, end) sits between two operands, like `a RLIKE 'x'`. */
 function isInfixOperatorAt(masked: string, start: number, end: number): boolean {
-    let before = masked.slice(0, start).trimEnd();
-    // `a NOT RLIKE 'x'`: the left operand comes before NOT.
-    const not = /\bNOT$/i.exec(before);
-    if (not) { before = before.slice(0, not.index).trimEnd(); }
-    const last = before[before.length - 1];
+    let before = start;
+    const previousToken = (): string => {
+        while (before > 0 && /\s/.test(masked[before - 1])) { before--; }
+        let wordStart = before;
+        while (wordStart > 0 && /[\w$]/.test(masked[wordStart - 1])) { wordStart--; }
+        return masked.slice(wordStart, before);
+    };
+    let previousWord = previousToken();
+    if (previousWord.toUpperCase() === 'NOT') {
+        before -= previousWord.length;
+        previousWord = previousToken();
+    }
+    const last = masked[before - 1];
     if (!last || /[,(.=<>!+\-*/|&%^~]/.test(last)) { return false; }
-    const previousWord = /[A-Za-z_][\w$]*$/.exec(before)?.[0];
-    if (previousWord && OPERAND_START_KEYWORDS.has(previousWord.toUpperCase())) { return false; }
+    if (OPERAND_START_KEYWORDS.has(previousWord.toUpperCase())) { return false; }
 
-    const after = masked.slice(end).trimStart();
-    const next = after[0];
+    const after = skipSpace(masked, end);
+    const next = masked[after];
     if (!next || /[,);.=<>!]/.test(next)) { return false; }
-    const nextWord = /^[A-Za-z_][\w$]*/.exec(after)?.[0];
+    const nextWord = /^[A-Za-z_][\w$]*/.exec(masked.slice(after))?.[0];
     return !(nextWord && NON_OPERAND_KEYWORDS.has(nextWord.toUpperCase()));
 }
 
@@ -393,7 +400,7 @@ const steps: Step[] = [
     // Time travel and sampling: storage-level clauses with no effect on lineage.
     (_sql, masked, features) => {
         const rewrites: Rewrite[] = [];
-        for (const match of masked.matchAll(/\s+(?:FOR\s+)?(?:VERSION|TIMESTAMP|SYSTEM_VERSION|SYSTEM_TIME)\s+AS\s+OF\s+/gi)) {
+        for (const match of masked.matchAll(/(?<=\s)(?:FOR\s+)?(?:VERSION|TIMESTAMP|SYSTEM_VERSION|SYSTEM_TIME)\s+AS\s+OF\s+/gi)) {
             const end = scanTimeTravelValue(masked, match.index + match[0].length);
             if (end > match.index + match[0].length) {
                 rewrites.push({ start: match.index, end, text: '' });
@@ -404,7 +411,7 @@ const steps: Step[] = [
             rewrites.push({ start: match.index, end: match.index + match[0].length, text: '' });
             features.add('time travel');
         }
-        for (const match of masked.matchAll(/\s+TABLESAMPLE\s*\(/gi)) {
+        for (const match of masked.matchAll(/(?<=\s)TABLESAMPLE\s*\(/gi)) {
             let end = matchParen(masked, match.index + match[0].length - 1);
             if (end < 0) { continue; }
             const repeatable = /\s*REPEATABLE\s*\(/iy;
@@ -539,7 +546,7 @@ const steps: Step[] = [
         for (const match of masked.matchAll(/::\s*/g)) {
             rewriteTypeAt(match.index + match[0].length);
         }
-        for (const match of masked.matchAll(/\s+GENERATED\s+(?:ALWAYS|BY\s+DEFAULT)\s+AS\s*(?:IDENTITY\b\s*)?/gi)) {
+        for (const match of masked.matchAll(/(?<=\s)GENERATED\s+(?:ALWAYS|BY\s+DEFAULT)\s+AS\s*(?:IDENTITY\b\s*)?/gi)) {
             let end = match.index + match[0].length;
             if (masked[end] === '(') {
                 const close = matchParen(masked, end);
@@ -897,7 +904,7 @@ export function collectDatabricksAnnotations(sql: string, identifierSource: stri
         }
     }
 
-    const travel = new RegExp(String.raw`(${QUALIFIED})(?:@(v\d+|\d{8,17})\b|\s+(?:FOR\s+)?(VERSION|TIMESTAMP|SYSTEM_VERSION|SYSTEM_TIME)\s+AS\s+OF\s+)`, 'gi');
+    const travel = new RegExp(String.raw`(?<![\w$"\x60])(${QUALIFIED})(?:@(v\d+|\d{8,17})\b|\s+(?:FOR\s+)?(VERSION|TIMESTAMP|SYSTEM_VERSION|SYSTEM_TIME)\s+AS\s+OF\s+)`, 'gi');
     for (const match of masked.matchAll(travel)) {
         const name = sql.slice(match.index, match.index + match[1].length);
         if (CLAUSE_KEYWORDS.has(name.toUpperCase())) { continue; }

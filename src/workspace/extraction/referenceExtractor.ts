@@ -768,7 +768,7 @@ export class ReferenceExtractor {
     private getTargetColumnNames(statement: AstStatement): ColumnIdentifier[] {
         const statementType = statement?.type?.toLowerCase();
         const isInsert = statementType === 'insert';
-        const isCreateView = statementType === 'create'
+        const isCreateView = (statementType === 'create' || statementType === 'alter')
             && String(statement.keyword || '').toLowerCase() === 'view';
         if ((!isInsert && !isCreateView) || !Array.isArray(statement.columns)) {
             return [];
@@ -996,6 +996,7 @@ export class ReferenceExtractor {
                 this.extractFromSelect(stmt, filePath, sql, references, aliasMap, depth, statementIndex);
                 break;
             case 'insert':
+            case 'replace':
                 this.extractFromInsert(stmt, filePath, sql, references, aliasMap, depth, statementIndex);
                 break;
             case 'update':
@@ -1009,8 +1010,14 @@ export class ReferenceExtractor {
                 // masked fallback appended by extractReferences handles it.
                 break;
             case 'create':
+            case 'alter':
                 // Extract references from CREATE VIEW/CTAS AS SELECT. node-sql-parser
                 // emits CTAS SELECT bodies as query_expr for several dialects.
+                if (stmt.like?.table) {
+                    for (const item of stmt.like.table) {
+                        this.extractFromItem(item, filePath, sql, references, aliasMap, 'select', depth, statementIndex, stmt);
+                    }
+                }
                 if (stmt.select || stmt.query || stmt.query_expr) {
                     this.extractFromStatement(
                         stmt.select || stmt.query || stmt.query_expr,
@@ -1071,6 +1078,12 @@ export class ReferenceExtractor {
             this.extractFromExpression(stmt.having as AstExpression, filePath, sql, references, aliasMap, depth, statementIndex);
         }
 
+        if (stmt.orderby) {
+            for (const item of stmt.orderby) {
+                this.extractFromExpression(item.expr, filePath, sql, references, aliasMap, depth, statementIndex);
+            }
+        }
+
         // UNION/INTERSECT/EXCEPT
         if (stmt._next) {
             this.extractFromStatement(stmt._next, filePath, sql, references, aliasMap, depth, statementIndex);
@@ -1120,6 +1133,11 @@ export class ReferenceExtractor {
                     depth + 1,
                     statementIndex
                 );
+            } else {
+                const rows = Array.isArray(stmt.values) ? stmt.values : [stmt.values];
+                for (const row of rows) {
+                    this.extractFromExpression(row as AstExpression, filePath, sql, references, aliasMap, depth, statementIndex);
+                }
             }
         }
     }
@@ -1206,6 +1224,12 @@ export class ReferenceExtractor {
                     depth,
                     statementIndex
                 );
+            }
+        }
+
+        if (Array.isArray(stmt.set)) {
+            for (const assignment of stmt.set) {
+                this.extractFromExpression(assignment.value, filePath, sql, references, aliasMap, depth, statementIndex);
             }
         }
 
@@ -1535,6 +1559,14 @@ export class ReferenceExtractor {
         }
 
         // Expression lists can contain select wrappers under `.ast`, such as IN (SELECT ...)
+        if (expr.expr_list) {
+            this.extractFromExpression(expr.expr_list, filePath, sql, references, aliasMap, depth, statementIndex);
+        }
+        if (Array.isArray(expr.values)) {
+            for (const item of expr.values) {
+                this.extractFromExpression(item, filePath, sql, references, aliasMap, depth, statementIndex);
+            }
+        }
         if (Array.isArray(expr.value)) {
             for (const item of expr.value) {
                 if (item?.ast?.type === 'select') {

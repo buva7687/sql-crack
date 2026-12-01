@@ -1,4 +1,5 @@
 import { getExportDefaultUri } from '../exportPaths';
+import { preparePortableWorkspaceExport } from './exportPrivacy';
 // Workspace Panel - VS Code webview panel for workspace dependency visualization
 
 import * as vscode from 'vscode';
@@ -939,7 +940,7 @@ ${bodyContent}
             ? renderImpactReportMarkdown(payload)
             : JSON.stringify(payload, null, 2);
 
-        await vscode.workspace.fs.writeFile(uri, Buffer.from(content));
+        await vscode.workspace.fs.writeFile(uri, Buffer.from(preparePortableWorkspaceExport(content, format)));
         vscode.window.showInformationMessage(`Exported to ${uri.fsPath}`);
     }
 
@@ -1045,7 +1046,7 @@ ${bodyContent}
             expandedNodeCount: this._lineageDetailExpandedNodes.length,
         });
 
-        await vscode.env.clipboard.writeText(payload.markdown);
+        await vscode.env.clipboard.writeText(preparePortableWorkspaceExport(payload.markdown, 'markdown'));
         vscode.window.showInformationMessage(`Copied lineage markdown for "${node.name}"`);
     }
 

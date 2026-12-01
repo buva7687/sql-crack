@@ -335,7 +335,7 @@ Files with these extensions will show the SQL Crack icon in the editor title bar
 | `sqlCrack.advanced.parseTimeoutSeconds` | `5` | Parser timeout in seconds (1-60) |
 | `sqlCrack.advanced.debugLogging` | `false` | Enable verbose SQL Crack output-channel logs |
 | `sqlCrack.advanced.workspaceUxInstrumentation` | `false` | Enable local-only Workspace Graph UX metrics in the SQL Crack output channel; no external telemetry is sent |
-| `sqlCrack.advanced.cacheTTLHours` | `24` | Workspace index cache duration in hours. `0` skips cached restore and forces a rebuild when opening Workspace Dependencies (max 168) |
+| `sqlCrack.advanced.cacheTTLHours` | `24` | Workspace index cache duration in hours. `0` disables index caching, removes the saved index, and forces a rebuild when opening Workspace Dependencies (max 168) |
 
 ---
 
@@ -366,9 +366,11 @@ For lower-level diagnostics you can also open **Help → Toggle Developer Tools 
 If the extension behaves unexpectedly:
 1. Run **"Developer: Reload Window"** from Command Palette
 2. If issues persist, disable/re-enable the extension
-3. For workspace index issues, click **Refresh** in the workspace panel to rebuild. To bypass saved cache restoration, set `sqlCrack.advanced.cacheTTLHours` to `0`, close the workspace panel, and run **SQL Crack: Analyze Workspace Dependencies** again. Restore the normal TTL afterward if you want cached startup.
+3. For workspace index issues, click **Refresh** in the workspace panel to rebuild. To disable and remove the saved index cache, set `sqlCrack.advanced.cacheTTLHours` to `0`, close the workspace panel, and run **SQL Crack: Analyze Workspace Dependencies** again. Restore the normal TTL afterward if you want cached startup.
 
 Pinned SQL snapshots and panel preferences are stored in VS Code's local workspace state. Use the `×` on a pinned query tab to remove that snapshot; closing its panel alone does not unpin it. A workspace keeps up to 50 pinned snapshots (4 MB of SQL in total). The workspace index also uses local workspace state and is rebuilt when its version, dialect, scope or source files change. No SQL Crack cloud account or server stores this data.
+
+Workspace JSON and Markdown exports use project-relative paths so sharing them does not reveal the workspace location or OS user name. SQL names and other report content remain part of the export; review them before sharing.
 
 ---
 

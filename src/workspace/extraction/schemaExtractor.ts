@@ -357,7 +357,7 @@ export class SchemaExtractor {
     private isCreateView(stmt: any): boolean {
         if (!stmt || !stmt.type) {return false;}
         const type = stmt.type.toLowerCase();
-        return type === 'create' && (
+        return (type === 'create' || (type === 'alter' && stmt.select)) && (
             stmt.keyword?.toLowerCase() === 'view' ||
             stmt.keyword?.toLowerCase() === 'materialized view'
         );

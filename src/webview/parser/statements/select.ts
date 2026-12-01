@@ -1631,6 +1631,11 @@ function findSubqueriesInExpression(expr: any, visited: WeakSet<object> = new We
     if (expr.value && typeof expr.value === 'object') {
         subqueries.push(...findSubqueriesInExpression(expr.value, visited));
     }
+    for (const branch of [expr.cond, expr.result, expr.expr_list]) {
+        if (branch && typeof branch === 'object') {
+            subqueries.push(...findSubqueriesInExpression(branch, visited));
+        }
+    }
 
     // Recursively check left and right sides of binary expressions
     if (expr.left) {
