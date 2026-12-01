@@ -1,10 +1,15 @@
-// Graph layout using dagre
+// Detailed dagre layout for small graphs, bounded ranking for large graphs.
 
 import dagre from 'dagre';
 import { FlowNode, FlowEdge } from '../types';
+import { layoutGraphLayered, needsFastLayout } from './layeredLayout';
 
 export function layoutGraph(nodes: FlowNode[], edges: FlowEdge[], bottomUp: boolean = false): void {
     if (nodes.length === 0) { return; }
+    if (needsFastLayout(nodes, edges)) {
+        layoutGraphLayered(nodes, edges, { bottomUp, nodesep: 60, ranksep: 80, margin: 40 });
+        return;
+    }
 
     const g = new dagre.graphlib.Graph();
     g.setGraph({

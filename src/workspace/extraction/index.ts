@@ -15,6 +15,7 @@ export type {
 
     // Query analysis types
     QueryAnalysis,
+    IndexedQueryAnalysis,
     StatementType,
     Transformation,
     TransformationType,
@@ -45,3 +46,4 @@ export { SchemaExtractor } from './schemaExtractor';
 export { ReferenceExtractor } from './referenceExtractor';
 export { ColumnExtractor } from './columnExtractor';
 export { TransformExtractor } from './transformExtractor';
+export { compactQueryAnalysis } from './compactQuery';

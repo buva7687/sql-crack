@@ -117,7 +117,14 @@ describe('release parser regression contracts', () => {
         ]);
     });
 
-    it.todo('supports whitespace after the qualifier dot instead of the parser grammar falling back');
+    it.each(['t. id', 't.\n id', 't. /* note */ id', 't /* before */ . /* after */ id'])(
+        'preserves lineage with whitespace after the qualifier dot: %s', expression => {
+            const result = parseStrict(`SELECT ${expression} FROM src t`);
+            expect(result.columnLineage[0].sources).toEqual([
+                { table: 'src', column: 'id', nodeId: result.nodes.find(node => node.type === 'table')!.id },
+            ]);
+        }
+    );
 
     it.each([
         ['PostgreSQL', 'archive'], ['TransactSQL', 'archive'], ['TransactSQL', '[archive]'],

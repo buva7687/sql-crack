@@ -9,7 +9,7 @@ import {
     FileAnalysis,
     TableReference
 } from '../types';
-import { ColumnInfo, ColumnReference, QueryAnalysis, Transformation } from '../extraction/types';
+import { ColumnInfo, ColumnReference, IndexedQueryAnalysis, Transformation } from '../extraction/types';
 import { escapeKeyComponent, getColumnKey, getDisplayName, getQualifiedKey, parseQualifiedKey, getIdentifierSemantics } from '../identifiers';
 import {
     dialectSupportsBackslashEscapes,
@@ -18,7 +18,7 @@ import {
     quotedStringAllowsBackslashEscapes,
 } from '../../shared/stringUtils';
 import { buildSegmentStarts, countStartsAtOrBefore } from '../../shared/textOffsets';
-import { traceColumnFlow } from './columnFlow';
+import { createColumnFlowIndex, traceColumnFlow, ColumnFlowIndex } from './columnFlow';
 import {
     LineageNode,
     LineageEdge,
@@ -272,11 +272,12 @@ export class LineageBuilder implements LineageGraph {
     private edgesById = new Map<string, LineageEdge>();
     private definitionColumnsByNodeId = new Map<string, ColumnInfo[]>();
     private columnEdgeIds = new Set<string>();
+    private columnFlowIndex?: ColumnFlowIndex;
     private incomingEdgesByNodeId: Map<string, LineageEdge[]> = new Map();
     private outgoingEdgesByNodeId: Map<string, LineageEdge[]> = new Map();
     private columnNodesByParentId: Map<string, LineageNode[]> = new Map();
-    private queryCteScopes = new WeakMap<QueryAnalysis, Map<string, string>>();
-    private queryProjections = new WeakMap<QueryAnalysis, Map<string | number, Transformation | null>>();
+    private queryCteScopes = new WeakMap<IndexedQueryAnalysis, Map<string, string>>();
+    private queryProjections = new WeakMap<IndexedQueryAnalysis, Map<string | number, Transformation | null>>();
     private options: LineageBuilderOptions;
     private readonly sqlLexRules: SqlLexRules;
 
@@ -304,6 +305,7 @@ export class LineageBuilder implements LineageGraph {
         this.edgesById.clear();
         this.definitionColumnsByNodeId.clear();
         this.columnEdgeIds.clear();
+        this.columnFlowIndex = undefined;
         this.incomingEdgesByNodeId.clear();
         this.outgoingEdgesByNodeId.clear();
         this.columnNodesByParentId.clear();
@@ -363,7 +365,7 @@ export class LineageBuilder implements LineageGraph {
         return this;
     }
 
-    private registerQueryCtes(query: QueryAnalysis, filePath: string, scopePath: string, inherited: Map<string, string>): void {
+    private registerQueryCtes(query: IndexedQueryAnalysis, filePath: string, scopePath: string, inherited: Map<string, string>): void {
         const scope = new Map(inherited);
         const dialect = this.options.dialect || 'MySQL';
         const semantics = getIdentifierSemantics(dialect);
@@ -723,7 +725,7 @@ export class LineageBuilder implements LineageGraph {
         }
     }
 
-    private addCteColumnEdges(filePath: string, query: QueryAnalysis): void {
+    private addCteColumnEdges(filePath: string, query: IndexedQueryAnalysis): void {
         for (const cte of query.ctes || []) {
             const key = cte.canonicalKey || getQualifiedKey(cte.name, undefined, {
                 ...getIdentifierSemantics(this.options.dialect || 'MySQL'), nameQuoted: cte.nameQuoted,
@@ -746,7 +748,7 @@ export class LineageBuilder implements LineageGraph {
 
     private addQueryColumnEdges(
         filePath: string,
-        query: QueryAnalysis,
+        query: IndexedQueryAnalysis,
         defaultTargetTableId: string,
         destinationColumns?: readonly ColumnInfo[]
     ): void {
@@ -795,7 +797,7 @@ export class LineageBuilder implements LineageGraph {
         }
     }
 
-    private *resolveQueryColumnSources(query: QueryAnalysis, columns: readonly ColumnReference[]): Iterable<{
+    private *resolveQueryColumnSources(query: IndexedQueryAnalysis, columns: readonly ColumnReference[]): Iterable<{
         sourceTableId: string; column: ColumnReference;
     }> {
         const semantics = getIdentifierSemantics(this.options.dialect || 'MySQL');
@@ -823,7 +825,7 @@ export class LineageBuilder implements LineageGraph {
         }
     }
 
-    private getQueryProjection(query: QueryAnalysis, key: string | number): Transformation | null | undefined {
+    private getQueryProjection(query: IndexedQueryAnalysis, key: string | number): Transformation | null | undefined {
         let projections = this.queryProjections.get(query);
         if (!projections) {
             projections = new Map();
@@ -845,11 +847,11 @@ export class LineageBuilder implements LineageGraph {
      * Determines where the query's output columns flow to
      */
     private resolveTargetTableId(
-        query: QueryAnalysis,
+        query: IndexedQueryAnalysis,
         queryIndex: number,
         analysis: FileAnalysis
     ): string | null {
-        // 1. Check statement type from QueryAnalysis
+        // 1. Check statement type from IndexedQueryAnalysis
         const statementType = query.statementType;
         const statementIndex = typeof query.statementIndex === 'number'
             ? query.statementIndex
@@ -1115,8 +1117,9 @@ export class LineageBuilder implements LineageGraph {
         if (!columnNode) {return [];}
 
         const graph = { nodes: this.nodes, edges: this.edges, columnEdges: this.columnEdges };
+        const index = this.columnFlowIndex ??= createColumnFlowIndex(graph);
         return (['upstream', 'downstream'] as const).map(direction => {
-            const { nodes, edges, depth } = traceColumnFlow(graph, columnId, direction);
+            const { nodes, edges, depth } = traceColumnFlow(graph, columnId, direction, index);
             return { nodes: [columnNode, ...nodes], edges, depth };
         });
     }

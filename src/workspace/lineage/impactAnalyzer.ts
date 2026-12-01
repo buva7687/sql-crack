@@ -2,7 +2,7 @@
 
 import { ColumnLineageEdge, LineageGraph, LineageNode } from './types';
 import { FlowAnalyzer } from './flowAnalyzer';
-import { traceColumnFlow } from './columnFlow';
+import { createColumnFlowIndex, traceColumnFlow, ColumnFlowIndex } from './columnFlow';
 import { getColumnKey, normalizeIdentifier, parseQualifiedKey, splitLastQualifiedKeyComponent } from '../identifiers';
 
 /**
@@ -60,6 +60,7 @@ export interface ImpactItem {
  * Analyzes impact of changes to tables and columns
  */
 export class ImpactAnalyzer {
+    private columnFlowIndex?: ColumnFlowIndex;
     private readonly exactColumnIdsByParent = new Map<string, Map<string, string>>();
     private readonly foldedColumnIdsByParent = new Map<string, Map<string, string[]>>();
     private readonly edgeLocationsByNodeId = new Map<string, { filePath: string; lineNumber?: number }>();
@@ -335,7 +336,8 @@ export class ImpactAnalyzer {
         }
 
         // Get all downstream nodes
-        const downstream = traceColumnFlow(this.graph, columnId, 'downstream');
+        const index = this.columnFlowIndex ??= createColumnFlowIndex(this.graph);
+        const downstream = traceColumnFlow(this.graph, columnId, 'downstream', index);
 
         const directImpacts: ImpactItem[] = [];
         const transitiveImpacts: ImpactItem[] = [];

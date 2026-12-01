@@ -1,5 +1,5 @@
 import { parentPort } from 'worker_threads';
-import { SchemaExtractor, ReferenceExtractor } from './extraction';
+import { SchemaExtractor, ReferenceExtractor, compactQueryAnalysis } from './extraction';
 import type { SqlDialect } from './extraction/types';
 const schemas = new SchemaExtractor();
 const references = new ReferenceExtractor();
@@ -10,7 +10,7 @@ parentPort?.on('message', ({ sql, filePath, dialect }: { sql: string; filePath: 
         parentPort?.postMessage({ result: {
             definitions: definitions.definitions,
             references: inputs.references,
-            queries: inputs.queries,
+            queries: inputs.queries.map(compactQueryAnalysis),
             warnings: [...definitions.warnings, ...inputs.warnings]
         } });
     } catch (error) {

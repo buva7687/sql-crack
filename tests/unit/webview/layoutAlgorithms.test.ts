@@ -72,6 +72,19 @@ describe.each(layouts)('%s layout', (_name, layout) => {
 });
 
 describe('layout direction', () => {
+    it.each([
+        ['horizontal', layoutGraphHorizontal, 'x'], ['compact', layoutGraphCompact, 'y'],
+    ] as const)('keeps the %s direction and node spacing for large graphs', (_name, layout, axis) => {
+        const { nodes, edges } = chain(Array.from({ length: 600 }, (_, i) => `n${i}`));
+        layout(nodes, edges);
+        expect(nodes[0][axis]).toBeLessThan(nodes[599][axis]);
+        const positions = nodes.map(n => [n.x, n.y]);
+        layout(nodes, edges);
+        expect(nodes.map(n => [n.x, n.y])).toEqual(positions);
+        layout(nodes, edges, true);
+        expect(nodes[0][axis]).toBeGreaterThan(nodes[599][axis]);
+    });
+
     it('runs left to right, and right to left when bottom-up', () => {
         const forward = chain(['a', 'b', 'c']);
         layoutGraphHorizontal(forward.nodes, forward.edges);

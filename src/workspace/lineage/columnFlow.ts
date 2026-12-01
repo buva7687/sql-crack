@@ -1,19 +1,21 @@
 import type { LineageEdge, LineageGraph, LineageNode } from './types';
 
-/** Follow resolved column data flow without traversing table containment edges. */
-export function traceColumnFlow(
-    graph: Pick<LineageGraph, 'nodes' | 'edges' | 'columnEdges'>,
-    columnId: string,
-    direction: 'upstream' | 'downstream'
-) {
-    const adjacency = new Map<string, LineageEdge[]>();
-    const upstream = direction === 'upstream';
+type ColumnGraph = Pick<LineageGraph, 'nodes' | 'edges' | 'columnEdges'>;
+export interface ColumnFlowIndex {
+    upstream: Map<string, LineageEdge[]>;
+    downstream: Map<string, LineageEdge[]>;
+}
+
+/** Build once per graph snapshot; owners discard this index when rebuilding. */
+export function createColumnFlowIndex(graph: ColumnGraph): ColumnFlowIndex {
+    const index: ColumnFlowIndex = { upstream: new Map(), downstream: new Map() };
     const addEdge = (edge: LineageEdge): void => {
         if (graph.nodes.get(edge.sourceId)?.type !== 'column' || graph.nodes.get(edge.targetId)?.type !== 'column') { return; }
-        const key = upstream ? edge.targetId : edge.sourceId;
-        const edges = adjacency.get(key);
-        if (edges) { edges.push(edge); }
-        else { adjacency.set(key, [edge]); }
+        for (const [map, key] of [[index.upstream, edge.targetId], [index.downstream, edge.sourceId]] as const) {
+            const edges = map.get(key);
+            if (edges) { edges.push(edge); }
+            else { map.set(key, [edge]); }
+        }
     };
 
     for (const edge of graph.columnEdges) {
@@ -31,6 +33,18 @@ export function traceColumnFlow(
     for (const edge of graph.edges) {
         if (edge.metadata?.relationship !== 'contains') { addEdge(edge); }
     }
+    return index;
+}
+
+/** Follow resolved column data flow without traversing table containment edges. */
+export function traceColumnFlow(
+    graph: ColumnGraph,
+    columnId: string,
+    direction: 'upstream' | 'downstream',
+    index = createColumnFlowIndex(graph)
+) {
+    const upstream = direction === 'upstream';
+    const adjacency = index[direction];
 
     const distances = new Map([[columnId, 0]]);
     const queue = [{ id: columnId, distance: 0 }];

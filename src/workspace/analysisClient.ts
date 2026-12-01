@@ -1,12 +1,12 @@
 import { Worker } from 'worker_threads';
 import * as path from 'path';
-import type { SqlDialect, SchemaDefinition, TableReference, QueryAnalysis } from './extraction/types';
+import type { SqlDialect, SchemaDefinition, TableReference, IndexedQueryAnalysis } from './extraction/types';
 import type { CancellationToken } from './types';
 
 export interface WorkspaceAnalysisResult {
     definitions: SchemaDefinition[];
     references: TableReference[];
-    queries: QueryAnalysis[];
+    queries: IndexedQueryAnalysis[];
     warnings: string[];
 }
 export class WorkspaceAnalysisError extends Error {}

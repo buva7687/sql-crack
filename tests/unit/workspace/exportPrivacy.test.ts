@@ -31,4 +31,26 @@ describe('portable Workspace exports', () => {
         expect(exported).toBe('- Scope: \\[project\\]\n- Path: \\[project\\]/src.sql\n');
         expect(exported).not.toContain('private-user');
     });
+
+    it('uses the most specific workspace root for multi-root exports', () => {
+        (vscode.workspace as any).workspaceFolders = [
+            { name: 'parent', uri: vscode.Uri.file('/Users/private/root') },
+            { name: 'nested', uri: vscode.Uri.file('/Users/private/root/nested') },
+        ];
+        const result = JSON.parse(preparePortableWorkspaceExport(JSON.stringify({
+            parent: '/Users/private/root/source.sql', child: '/Users/private/root/nested/source.sql',
+        }), 'json'));
+        expect(result).toEqual({ parent: 'parent/source.sql', child: 'nested/source.sql' });
+    });
+
+    it('redacts Windows UNC paths in native, slash-normalized, URI and encoded forms', () => {
+        const root = '\\\\private-server\\users\\private-user\\project';
+        const uri = vscode.Uri.file(root);
+        (vscode.workspace as any).workspaceFolders = [{ name: 'project', uri }];
+        const paths = [root + '\\src.sql', root.replace(/\\/g, '/') + '/src.sql', uri.toString() + '/src.sql', encodeURIComponent(root + '\\src.sql')];
+        const result = preparePortableWorkspaceExport(JSON.stringify(paths), 'json');
+        expect(result).not.toContain('private-server');
+        expect(result).not.toContain('private-user');
+        expect(JSON.parse(result)).toEqual(['project/src.sql', 'project/src.sql', 'project/src.sql', encodeURIComponent('project/src.sql')]);
+    });
 });

@@ -2,6 +2,38 @@ import * as vscode from 'vscode';
 import { VisualizationPanel } from '../../src/visualizationPanel';
 
 describe('VisualizationPanel behavior', () => {
+    it('keeps pinned, document and file state identities distinct with explicit precedence', () => {
+        const key = (VisualizationPanel as any)._createUiStateKey;
+        const uri = vscode.Uri.file('/project/query.sql');
+        expect(key({ isPinned: true, pinId: 'saved', documentUri: uri, fileName: 'query.sql' })).toBe('pin:saved');
+        expect(key({ isPinned: false, pinId: 'saved', documentUri: uri, fileName: 'query.sql' })).toBe(`doc:${uri.toString()}`);
+        expect(key({ isPinned: true, documentUri: uri })).toBe(`doc:${uri.toString()}`);
+        expect(key({ isPinned: false, fileName: 'query.sql' })).toBe('file:query.sql');
+        expect(key({ isPinned: false })).toBeNull();
+    });
+
+    it('adds, replaces and removes only the requested saved tab in workspace storage', () => {
+        const panel = VisualizationPanel as any;
+        const previous = panel._context;
+        let stored: unknown[] = [];
+        const update = jest.fn((_key: string, value: unknown[]) => { stored = value; return Promise.resolve(); });
+        panel._context = { workspaceState: { get: () => stored, update } };
+        try {
+            const one = { id: 'one', sql: 'SELECT id FROM orders', dialect: 'PostgreSQL' };
+            const two = { id: 'two', sql: 'SELECT id FROM customers', dialect: 'PostgreSQL' };
+            panel.savePinnedTab(one);
+            panel.savePinnedTab(two);
+            const changed = { ...one, sql: 'SELECT total FROM orders' };
+            panel.savePinnedTab(changed);
+            expect(VisualizationPanel.getPinnedTabs()).toEqual([changed, two]);
+            expect(update).toHaveBeenLastCalledWith('pinnedTabs', [changed, two]);
+            panel.removePinnedTab('one');
+            expect(VisualizationPanel.getPinnedTabs()).toEqual([two]);
+            panel.removePinnedTab('missing');
+            expect(VisualizationPanel.getPinnedTabs()).toEqual([two]);
+        } finally { panel._context = previous; }
+    });
+
     it.each(['below', '', 'file:///private', undefined, { location: 'tab' }])('refuses an invalid view location (%p)', async location => {
         const update = jest.fn().mockResolvedValue(undefined);
         const original = vscode.workspace.getConfiguration;

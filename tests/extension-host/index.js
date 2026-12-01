@@ -34,6 +34,18 @@ exports.run = async () => {
   await vscode.commands.executeCommand('sql-crack.visualize');
   assert.strictEqual(extension.packageJSON.capabilities.untrustedWorkspaces.supported, true);
   assert.strictEqual(extension.packageJSON.engines.vscode, '^1.85.0');
+  await new Promise((resolve, reject) => {
+    const panel = vscode.window.createWebviewPanel('sqlCrackBrowserSmoke', 'SQL Crack Browser Smoke', vscode.ViewColumn.Active, {enableScripts: true});
+    const timeout = setTimeout(() => {panel.dispose(); reject(new Error('Webview browser smoke timed out'));}, 20000);
+    const listener = panel.webview.onDidReceiveMessage(message => {
+      if (message.command !== 'browserSmoke') return;
+      clearTimeout(timeout); listener.dispose(); panel.dispose();
+      if (message.ok) resolve(); else reject(new Error(message.error));
+    });
+    const bundle = require('fs').readFileSync(process.env.SQL_CRACK_WEBVIEW_SMOKE_BUNDLE, 'utf8');
+    panel.webview.html = `<!doctype html><html><head><meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'nonce-sqlCrackSmoke'; style-src 'unsafe-inline'; img-src data: blob:;"></head><body><script nonce="sqlCrackSmoke">${bundle.replace(/<\/script/gi, '<\\/script')}</script></body></html>`;
+  });
+  console.log('SQL Crack browser DOM, preview race, and PNG smoke checks passed');
   const {Worker} = require('worker_threads');
   const path = require('path');
   await new Promise((resolve, reject) => {
@@ -44,7 +56,13 @@ exports.run = async () => {
     worker.once('error', error => {clearInterval(pulse); clearTimeout(timeout); reject(error);});
     worker.once('message', message => {
       clearInterval(pulse); clearTimeout(timeout); worker.terminate();
-      try {assert.strictEqual(message.result.references.length, 10000); assert(heartbeats > 0, 'Host event loop remains responsive'); resolve();}
+      try {
+        assert.strictEqual(message.result.references.length, 10000);
+        assert(heartbeats > 0, 'Host event loop remains responsive');
+        assert(message.result.queries.length > 0, 'Worker retains query lineage');
+        assert(message.result.queries.every(query => !('inputTables' in query) && !('outputColumns' in query)), 'Worker omits duplicated query summaries');
+        resolve();
+      }
       catch (error) {reject(error);}
     });
     worker.postMessage({sql: 'SELECT 1 FROM ' + Array.from({length: 10000}, (_, index) => 'table_' + index).join(', '), filePath: '/synthetic.sql', dialect: 'PostgreSQL'});

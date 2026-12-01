@@ -12,6 +12,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Automatic detection of Databricks SQL, and a hint to switch to Databricks when its syntax appears under another dialect.
 
 ### Fixed
+- Keep large SQL Flow graphs responsive with a linear-time layered layout above 500 nodes or 1,000 edges, preserving layout direction, node spacing and cycles.
+- Reduce Workspace worker transfers and cached indexes by omitting unused query input/output summaries while retaining column lineage. Reuse column-flow adjacency maps until the graph is rebuilt.
+- Remove complete file URIs before embedded workspace paths in portable exports, including Windows UNC paths.
 - Keep all SQL grammar parsing out of the Workspace lineage fallback on the extension host. Recover CTE declaration names without an unbounded grammar call.
 - Preserve PostgreSQL quoting and array syntax when stripping comments, while applying MySQL and SQL Server quote rules only in their dialects.
 - Preserve data statements after T-SQL session commands without semicolons, parse T-SQL WITH ... INSERT, and visualize queries wrapped in EXPLAIN.
@@ -60,6 +63,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Apply the undo-history limit when restoring SQL Flow layouts, preserve the selected snapshot when trimming, and retain existing history if restoration fails during serialization.
 
 ### Changed
+- Exercise export-preview races, failure escaping, focus restoration, Workspace export controls and real PNG rasterization in the extension-host browser smoke test.
 - Bound Workspace lineage traversal caching by both result count and retained graph items. Large results remain complete without being retained in the cache.
 - Avoid repeated full edge scans when locating impacted objects, and use linear node-membership lookups in column-lineage fallbacks.
 

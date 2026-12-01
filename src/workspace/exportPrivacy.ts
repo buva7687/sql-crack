@@ -11,7 +11,10 @@ export function preparePortableWorkspaceExport(content: string, format: 'json' |
             const root = folder.uri.fsPath.replace(/[\\/]+$/, '');
             if (!root) { continue; }
             const label = folder.name;
-            for (const source of new Set([root, root.replace(/\\/g, '/'), folder.uri.toString().replace(/\/$/, '')])) {
+            // Replace complete URIs before their embedded native/slash paths.
+            const sources = [...new Set([root, root.replace(/\\/g, '/'), folder.uri.toString().replace(/\/$/, '')])]
+                .sort((left, right) => right.length - left.length);
+            for (const source of sources) {
                 for (const separator of ['/', '\\']) {
                     const prefix = source + separator;
                     value = value.split(encodeURIComponent(prefix)).join(encodeURIComponent(label + '/'));

@@ -234,9 +234,15 @@ export interface CTEDefinition {
 // FILE ANALYSIS TYPES
 // =============================================================================
 
-/**
- * Complete analysis result for a single SQL file
- */
+/** Query fields consumed by indexing and lineage, without duplicate summaries. */
+export interface IndexedQueryAnalysis extends Omit<QueryAnalysis,
+    'inputTables' | 'outputColumns' | 'ctes' | 'subqueries' | 'setOperationBranches'> {
+    ctes: Array<Omit<CTEDefinition, 'query'> & { query: IndexedQueryAnalysis }>;
+    subqueries: IndexedQueryAnalysis[];
+    setOperationBranches?: IndexedQueryAnalysis[];
+}
+
+/** Complete analysis result for a single SQL file. */
 export interface FileAnalysis {
     filePath: string;
     fileName: string;
@@ -251,7 +257,7 @@ export interface FileAnalysis {
     references: TableReference[];
 
     // Detailed query analysis (for lineage)
-    queries?: QueryAnalysis[];
+    queries?: IndexedQueryAnalysis[];
 
     // Parse status
     parseError?: string;
