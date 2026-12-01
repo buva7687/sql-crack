@@ -186,6 +186,8 @@ export function regexFallbackParse(sql: string, dialect: SqlDialect): ParseResul
     const commentStripped = stripSqlComments(sql, {
         preserveHashTempIdentifiers: dialect === 'TransactSQL',
         hashComments: dialectSupportsHashComments(dialect),
+        backslashEscapes: dialectSupportsBackslashEscapes(dialect),
+        bracketIdentifiers: dialect === 'TransactSQL' || dialect === 'SQLite',
     });
     // Comments are already gone (dialect-aware), so blank only quoted tokens:
     // table patterns must not match keywords inside text such as

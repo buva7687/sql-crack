@@ -13,6 +13,10 @@ import {
 
 export const DEFAULT_WORKSPACE_SQL_FILE_SIZE = 10 * 1024 * 1024;
 
+class SqlFileTooLargeError extends Error {
+    constructor(readonly size: number) { super('File too large'); }
+}
+
 /**
  * Scans workspace for SQL files and analyzes them
  */
@@ -99,18 +103,29 @@ export class WorkspaceScanner {
 
     private async readSqlText(uri: vscode.Uri, expectedSize: number): Promise<string> {
         const bytes = await vscode.workspace.fs.readFile(uri);
+        if (bytes.length > this.maxFileSize) {
+            throw new SqlFileTooLargeError(bytes.length);
+        }
         if (bytes.length === 0 && expectedSize > 0) {
             const document = await vscode.workspace.openTextDocument(uri);
-            return document.getText();
+            return this.validateSqlText(document.getText());
         }
 
         const decoded = this.decodeSqlContent(bytes);
         if (decoded.includes('\uFFFD')) {
             const document = await vscode.workspace.openTextDocument(uri);
-            return document.getText();
+            return this.validateSqlText(document.getText());
         }
 
         return decoded;
+    }
+
+    private validateSqlText(sql: string): string {
+        const size = Buffer.byteLength(sql, 'utf8');
+        if (size > this.maxFileSize) {
+            throw new SqlFileTooLargeError(size);
+        }
+        return sql;
     }
 
     /**
@@ -124,18 +139,9 @@ export class WorkspaceScanner {
         try {
             // Check file size first
             const stat = await vscode.workspace.fs.stat(uri);
+            fileMetadata = { lastModified: stat.mtime, contentHash: '', fileSize: stat.size };
             if (stat.size > this.maxFileSize) {
-                return {
-                    filePath,
-                    fileName,
-                    lastModified: stat.mtime,
-                    contentHash: '',
-                    fileSize: stat.size,
-                    definitions: [],
-                    references: [],
-                    parseError: `File too large (${Math.round(stat.size / 1024 / 1024)}MB > ${Math.round(this.maxFileSize / 1024 / 1024)}MB limit)`,
-                    skippedReason: 'tooLarge'
-                };
+                throw new SqlFileTooLargeError(stat.size);
             }
 
             // Read file content without creating a TextDocument model unless decoding needs a fallback.
@@ -160,6 +166,14 @@ export class WorkspaceScanner {
                 ...(parseWarnings.length > 0 ? { parseWarnings } : {})
             };
         } catch (error) {
+            if (error instanceof SqlFileTooLargeError) {
+                return {
+                    filePath, fileName, ...fileMetadata, fileSize: error.size,
+                    definitions: [], references: [],
+                    parseError: `File too large (${Math.round(error.size / 1024 / 1024)}MB > ${Math.round(this.maxFileSize / 1024 / 1024)}MB limit)`,
+                    skippedReason: 'tooLarge'
+                };
+            }
             if (error instanceof WorkspaceAnalysisError) {
                 return { filePath, fileName, ...fileMetadata,
                     definitions: [], references: [], parseError: error.message };

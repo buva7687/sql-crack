@@ -176,6 +176,8 @@ export interface StripSqlCommentsOptions {
      * comment (see `dialectSupportsHashComments`). Defaults to true.
      */
     hashComments?: boolean;
+    /** Set false where square brackets delimit expressions rather than identifiers. Defaults to true. */
+    bracketIdentifiers?: boolean;
 }
 
 const DOLLAR_QUOTE_DELIMITER_PATTERN = /^\$(?:[_\p{L}][_\p{L}\p{M}\p{N}]*)?\$/u;
@@ -275,7 +277,7 @@ export function maskSqlCommentsPreservingPositions(
             continue;
         }
 
-        if (ch === "'" || ch === '"' || ch === '`' || ch === '[') {
+        if (ch === "'" || ch === '"' || ch === '`' || (ch === '[' && options.bracketIdentifiers !== false)) {
             const start = i;
             const closingQuote = ch === '[' ? ']' : ch;
             const escapesAllowed = ch !== '['
@@ -367,60 +369,29 @@ export function stripSqlComments(sql: string, options: StripSqlCommentsOptions =
             continue;
         }
 
-        // Single-quoted string: pass through verbatim ('' escape)
-        if (ch === "'") {
-            let j = i + 1;
-            out += ch;
-            while (j < len) {
-                if (sql[j] === "'" && j + 1 < len && sql[j + 1] === "'") {
-                    out += "''";
-                    j += 2;
-                } else if (sql[j] === "'") {
-                    out += "'";
-                    j++;
-                    break;
-                } else {
-                    out += sql[j];
-                    j++;
+        // Keep quote handling aligned with the position-preserving masker.
+        if (ch === "'" || ch === '"' || ch === '`' || (ch === '[' && options.bracketIdentifiers !== false)) {
+            const start = i;
+            const closingQuote = ch === '[' ? ']' : ch;
+            const escapesAllowed = ch !== '['
+                && quotedStringAllowsBackslashEscapes(sql, i, options.backslashEscapes !== false);
+            i++;
+            while (i < len) {
+                if (escapesAllowed && sql[i] === '\\' && i + 1 < len) {
+                    i += 2;
+                    continue;
                 }
-            }
-            i = j;
-            continue;
-        }
-
-        // Double-quoted identifier: pass through verbatim
-        if (ch === '"') {
-            let j = i + 1;
-            out += ch;
-            while (j < len) {
-                if (sql[j] === '"') {
-                    out += '"';
-                    j++;
+                if (sql[i] === closingQuote) {
+                    if (i + 1 < len && sql[i + 1] === closingQuote) {
+                        i += 2;
+                        continue;
+                    }
+                    i++;
                     break;
-                } else {
-                    out += sql[j];
-                    j++;
                 }
+                i++;
             }
-            i = j;
-            continue;
-        }
-
-        // Backtick-quoted identifier: pass through verbatim
-        if (ch === '`') {
-            let j = i + 1;
-            out += ch;
-            while (j < len) {
-                if (sql[j] === '`') {
-                    out += '`';
-                    j++;
-                    break;
-                } else {
-                    out += sql[j];
-                    j++;
-                }
-            }
-            i = j;
+            out += sql.slice(start, i);
             continue;
         }
 

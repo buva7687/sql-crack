@@ -10,6 +10,19 @@ import { regexFallbackParse } from '../../../src/webview/parser/dialects/fallbac
 import type { SqlDialect } from '../../../src/webview/types/parser';
 
 describe('Item #1: Regex-Based Partial Parser Fallback', () => {
+    it.each([
+        ['MySQL', String.raw`SELECT 'it\'s -- literal' FROM orders -- JOIN ghost`],
+        ['PostgreSQL', String.raw`SELECT 'C:\' FROM orders -- JOIN ghost`],
+        ['PostgreSQL', String.raw`SELECT E'it\'s -- literal' FROM orders -- JOIN ghost`],
+        ['PostgreSQL', 'SELECT ARRAY[1, /* JOIN ghost */ 2] FROM orders'],
+        ['TransactSQL', 'SELECT [col--name] FROM orders -- JOIN ghost'],
+    ] as const)('preserves real source tables around dialect-specific quotes (%s)', (dialect, sql) => {
+        const result = regexFallbackParse(sql, dialect);
+        const tables = result.nodes.filter(node => node.type === 'table').map(node => node.label);
+        expect(tables).toContain('orders');
+        expect(tables).not.toContain('ghost');
+    });
+
     describe('Basic Fallback Functionality', () => {
         it('should extract tables from FROM clause when parsing fails', () => {
             // Use invalid SQL that will fail parsing - use syntax that definitely fails

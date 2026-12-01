@@ -12,6 +12,27 @@ describe('truncateCodePoints', () => {
 });
 
 describe('stripSqlComments', () => {
+    it('preserves comment markers after a MySQL backslash-escaped quote', () => {
+        const sql = String.raw`SELECT 'it\'s -- literal /* text */' FROM orders -- real comment`;
+        expect(stripSqlComments(sql)).toBe(String.raw`SELECT 'it\'s -- literal /* text */' FROM orders  `);
+    });
+
+    it.each([
+        'SELECT [col--name] FROM [order/*history*/] -- comment',
+        'SELECT [col]]--name] FROM orders -- comment',
+        'SELECT "col""--name" FROM orders -- comment',
+        'SELECT `col``--name` FROM orders -- comment',
+    ])('preserves escaped identifiers in %s', sql => {
+        expect(stripSqlComments(sql)).toBe(sql.replace('-- comment', ' '));
+    });
+
+    it('treats backslashes as literal when disabled, but still honors PostgreSQL E strings', () => {
+        const ordinary = String.raw`SELECT 'C:\' FROM orders -- comment`;
+        expect(stripSqlComments(ordinary, { backslashEscapes: false })).toBe(ordinary.replace('-- comment', ' '));
+        const escaped = String.raw`SELECT E'it\'s -- literal' FROM orders -- comment`;
+        expect(stripSqlComments(escaped, { backslashEscapes: false })).toBe(escaped.replace('-- comment', ' '));
+    });
+
     it('strips line comments (--)', () => {
         expect(stripSqlComments('SELECT 1 -- comment')).toBe('SELECT 1  ');
     });
@@ -26,6 +47,11 @@ describe('stripSqlComments', () => {
 
     it('strips hash comments (#)', () => {
         expect(stripSqlComments('SELECT 1 # comment')).toBe('SELECT 1  ');
+    });
+
+    it('preserves PostgreSQL XOR expressions when hash comments are disabled', () => {
+        expect(stripSqlComments('SELECT 5 # 3 AS flags FROM orders -- comment', { hashComments: false }))
+            .toBe('SELECT 5 # 3 AS flags FROM orders  ');
     });
 
     it('strips MySQL hash comments that begin immediately with a word', () => {

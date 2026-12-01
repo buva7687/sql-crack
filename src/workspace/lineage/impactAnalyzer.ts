@@ -62,11 +62,23 @@ export interface ImpactItem {
 export class ImpactAnalyzer {
     private readonly exactColumnIdsByParent = new Map<string, Map<string, string>>();
     private readonly foldedColumnIdsByParent = new Map<string, Map<string, string[]>>();
+    private readonly edgeLocationsByNodeId = new Map<string, { filePath: string; lineNumber?: number }>();
 
     constructor(
         private graph: LineageGraph,
         private flowAnalyzer: FlowAnalyzer
     ) {
+        // Keep the first incident edge with a location, matching the fallback
+        // lookup order without scanning all edges for every impacted node.
+        for (const edge of graph.edges) {
+            if (!edge.metadata?.filePath) { continue; }
+            const location = { filePath: edge.metadata.filePath, lineNumber: edge.metadata.lineNumber };
+            for (const nodeId of [edge.sourceId, edge.targetId]) {
+                if (!this.edgeLocationsByNodeId.has(nodeId)) {
+                    this.edgeLocationsByNodeId.set(nodeId, location);
+                }
+            }
+        }
         for (const node of graph.nodes.values()) {
             if (node.type !== 'column' || !node.parentId) {
                 continue;
@@ -559,15 +571,7 @@ export class ImpactAnalyzer {
             }
         }
 
-        const edgeWithFile = this.graph.edges.find(edge =>
-            (edge.sourceId === node.id || edge.targetId === node.id) &&
-            edge.metadata?.filePath
-        );
-        if (edgeWithFile?.metadata?.filePath) {
-            return { filePath: edgeWithFile.metadata.filePath, lineNumber: edgeWithFile.metadata.lineNumber };
-        }
-
-        return {};
+        return this.edgeLocationsByNodeId.get(node.id) || {};
     }
 
     /**
