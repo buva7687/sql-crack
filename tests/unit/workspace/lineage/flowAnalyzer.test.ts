@@ -37,6 +37,59 @@ describe('FlowAnalyzer', () => {
     const chainNodes = [makeNode('A'), makeNode('B'), makeNode('C')];
     const chainEdges = [makeEdge('A', 'B'), makeEdge('B', 'C')];
 
+    it('evicts older traversal requests while reusing recently requested results', () => {
+        const nodes = Array.from({ length: 300 }, (_, index) => makeNode(`n${index}`));
+        const analyzer = new FlowAnalyzer(createMockGraph(nodes, []));
+        const traversal = jest.spyOn(analyzer as any, 'collectDirectionalFlow');
+        for (const node of nodes) { analyzer.getDownstream(node.id); }
+        analyzer.getDownstream('n299');
+        expect(traversal).toHaveBeenCalledTimes(300);
+        analyzer.getDownstream('n0');
+        expect(traversal).toHaveBeenCalledTimes(301);
+    });
+
+    it('evicts large cached traversals before reaching the entry-count limit', () => {
+        const nodes = Array.from({ length: 1000 }, (_, index) => makeNode(`n${index}`));
+        const edges = nodes.slice(1).map((node, index) => makeEdge(nodes[index].id, node.id));
+        const analyzer = new FlowAnalyzer(createMockGraph(nodes, edges));
+        const traversal = jest.spyOn(analyzer as any, 'collectDirectionalFlow');
+        for (let index = 0; index < 30; index++) {
+            expect(analyzer.getDownstream(`n${index}`).nodes).toHaveLength(999 - index);
+        }
+        analyzer.getDownstream('n29');
+        expect(traversal).toHaveBeenCalledTimes(30);
+        expect(analyzer.getDownstream('n0').nodes).toHaveLength(999);
+        expect(traversal).toHaveBeenCalledTimes(31);
+    });
+
+    it('returns complete oversized flows without retaining them in the cache', () => {
+        const nodes = Array.from({ length: 20000 }, (_, index) => makeNode(`n${index}`));
+        const edges = nodes.slice(1).map((node, index) => makeEdge(nodes[index].id, node.id));
+        const analyzer = new FlowAnalyzer(createMockGraph(nodes, edges));
+        const traversal = jest.spyOn(analyzer as any, 'collectDirectionalFlow');
+        expect(analyzer.getDownstream('n0').nodes).toHaveLength(19999);
+        expect(analyzer.getDownstream('n0').edges).toHaveLength(19999);
+        expect(traversal).toHaveBeenCalledTimes(2);
+    });
+
+    it.each(['upstream', 'downstream'] as const)('retains converging and parallel edges in %s flows', direction => {
+        const nodes = ['A', 'B', 'C', 'D'].map(id => makeNode(id));
+        const edges = [makeEdge('A', 'B'), makeEdge('A', 'C'), makeEdge('B', 'D'), makeEdge('C', 'D'),
+            { ...makeEdge('A', 'B', 'join'), id: 'join:A->B' }];
+        const analyzer = new FlowAnalyzer(createMockGraph(nodes, edges));
+        const flow = direction === 'upstream' ? analyzer.getUpstream('D') : analyzer.getDownstream('A');
+        expect(flow.nodes).toHaveLength(3);
+        expect(flow.edges.map(edge => edge.id).sort()).toEqual(edges.map(edge => edge.id).sort());
+    });
+
+    it('preserves a cycle closure without returning the center node as its own dependency', () => {
+        const edges = [makeEdge('A', 'B'), makeEdge('B', 'A')];
+        const analyzer = new FlowAnalyzer(createMockGraph([makeNode('A'), makeNode('B')], edges));
+        const result = analyzer.getDownstream('A');
+        expect(result.nodes.map(node => node.id)).toEqual(['B']);
+        expect(result.edges).toEqual(edges);
+    });
+
     describe('getUpstream', () => {
         it('returns empty for root node', () => {
             const graph = createMockGraph(chainNodes, chainEdges);
@@ -69,7 +122,7 @@ describe('FlowAnalyzer', () => {
             const result = new FlowAnalyzer(graph).getDownstream('A', { maxDepth: 2 });
 
             expect(result.nodes.map(node => node.id)).toEqual(['B', 'C', 'D']);
-            expect(result.edges).toHaveLength(3);
+            expect(result.edges).toHaveLength(4);
         });
 
         it('handles diamond graph', () => {

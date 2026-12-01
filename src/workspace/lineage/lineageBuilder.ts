@@ -1115,57 +1115,30 @@ export class LineageBuilder implements LineageGraph {
     }
 
     private collectDirectionalNodes(nodeId: string, direction: 'upstream' | 'downstream', depth: number): LineageNode[] {
-        type TraversalFrame = {
-            currentId: string;
-            currentDepth: number;
-            edges: LineageEdge[];
-            nextEdgeIndex: number;
-            entered: boolean;
-        };
-
         const visited = new Set<string>([nodeId]);
         const result: LineageNode[] = [];
-        const frames: TraversalFrame[] = [{
+        const queue = [{
             currentId: nodeId,
             currentDepth: 0,
-            edges: [],
-            nextEdgeIndex: 0,
-            entered: false
         }];
 
-        while (frames.length > 0) {
-            const frame = frames[frames.length - 1];
-
-            if (!frame.entered) {
-                if (depth !== -1 && frame.currentDepth >= depth) {
-                    frames.pop();
-                    continue;
-                }
-                frame.edges = direction === 'upstream'
-                    ? this.getIncomingEdges(frame.currentId)
-                    : this.getOutgoingEdges(frame.currentId);
-                frame.entered = true;
-            }
-
-            if (frame.nextEdgeIndex >= frame.edges.length) {
-                frames.pop();
-                continue;
-            }
-
-            const edge = frame.edges[frame.nextEdgeIndex];
-            frame.nextEdgeIndex++;
-
-            const nextId = direction === 'upstream' ? edge.sourceId : edge.targetId;
-            const nextNode = this.nodes.get(nextId);
-            if (nextNode && !visited.has(nextNode.id)) {
+        // Breadth-first traversal discovers each node at its shortest distance.
+        // A longer route must not consume the depth budget before a shortcut.
+        for (let index = 0; index < queue.length; index++) {
+            const { currentId, currentDepth } = queue[index];
+            if (depth !== -1 && currentDepth >= depth) { continue; }
+            const edges = direction === 'upstream'
+                ? this.getIncomingEdges(currentId)
+                : this.getOutgoingEdges(currentId);
+            for (const edge of edges) {
+                const nextId = direction === 'upstream' ? edge.sourceId : edge.targetId;
+                const nextNode = this.nodes.get(nextId);
+                if (!nextNode || visited.has(nextNode.id)) { continue; }
                 visited.add(nextNode.id);
                 result.push(nextNode);
-                frames.push({
+                queue.push({
                     currentId: nextNode.id,
-                    currentDepth: frame.currentDepth + 1,
-                    edges: [],
-                    nextEdgeIndex: 0,
-                    entered: false
+                    currentDepth: currentDepth + 1,
                 });
             }
         }

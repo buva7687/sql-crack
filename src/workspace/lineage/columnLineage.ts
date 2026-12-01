@@ -208,11 +208,9 @@ export class ColumnLineageTracker {
         if (!tableNode) {return [];}
 
         const upstreamNodes = graph.getUpstream(tableId, -1);
-        const edges = graph.edges.filter(e =>
-            upstreamNodes.some(n => n.id === e.targetId) || e.targetId === tableId
-        );
-
         if (upstreamNodes.length === 0) {return [];}
+        const targetIds = new Set([tableId, ...upstreamNodes.map(node => node.id)]);
+        const edges = graph.edges.filter(edge => targetIds.has(edge.targetId));
 
         return [{
             nodes: [tableNode, ...upstreamNodes],
@@ -229,11 +227,9 @@ export class ColumnLineageTracker {
         if (!tableNode) {return [];}
 
         const downstreamNodes = graph.getDownstream(tableId, -1);
-        const edges = graph.edges.filter(e =>
-            downstreamNodes.some(n => n.id === e.sourceId) || e.sourceId === tableId
-        );
-
         if (downstreamNodes.length === 0) {return [];}
+        const sourceIds = new Set([tableId, ...downstreamNodes.map(node => node.id)]);
+        const edges = graph.edges.filter(edge => sourceIds.has(edge.sourceId));
 
         return [{
             nodes: [tableNode, ...downstreamNodes],

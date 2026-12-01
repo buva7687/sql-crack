@@ -59,6 +59,31 @@ describe('ColumnLineageTracker', () => {
     const srcTable = makeNode('table:orders', 'table', 'orders');
     const tgtTable = makeNode('table:order_summary', 'table', 'order_summary');
 
+    it.each(['upstream', 'downstream'] as const)('uses linear node membership lookups in the %s fallback', direction => {
+        let identityReads = 0;
+        const nodes = Array.from({ length: 500 }, (_, index) => {
+            const node = makeNode(`table:n${index}`);
+            const id = node.id;
+            Object.defineProperty(node, 'id', { get: () => { identityReads++; return id; } });
+            return node;
+        });
+        const edges = nodes.slice(1).map((node, index) => makeEdge(nodes[index].id, node.id));
+        const graph = createMockGraph(nodes, edges);
+        graph.getUpstream = () => nodes.slice(0, -1);
+        graph.getDownstream = () => nodes.slice(1);
+        const tracker = new ColumnLineageTracker(graph);
+        identityReads = 0;
+
+        const paths = direction === 'upstream'
+            ? tracker.traceColumnUpstream(graph, 'table:n499', 'unknown_column')
+            : tracker.traceColumnDownstream(graph, 'table:n0', 'unknown_column');
+
+        expect(paths).toHaveLength(1);
+        expect(paths[0].nodes).toHaveLength(500);
+        expect(paths[0].edges).toEqual(edges);
+        expect(identityReads).toBeLessThan(5000);
+    });
+
     describe('traceColumnUpstream', () => {
         it('finds column-level upstream edges by exact table ID match', () => {
             const colEdge = makeColumnEdge('table:orders', 'amount', 'table:order_summary', 'total_amount');

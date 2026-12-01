@@ -21,6 +21,34 @@ function makeEdge(source: string, target: string): FlowEdge {
 }
 
 describe('calculateEnhancedMetrics', () => {
+    it('computes a deep critical path without overflowing the call stack', () => {
+        const ctx = createFreshContext('PostgreSQL');
+        const nodes = Array.from({ length: 12000 }, (_, index) => makeNode({ id: `n${index}` }));
+        const edges = nodes.slice(1).map((node, index) => makeEdge(nodes[index].id, node.id));
+
+        calculateEnhancedMetrics(ctx, nodes, edges);
+        expect(ctx.stats.criticalPathLength).toBe(12000);
+        expect(ctx.stats.maxFanOut).toBe(1);
+    });
+
+    it.each(['roots', 'fan-out'] as const)('handles wide %s without exceeding argument limits', shape => {
+        const ctx = createFreshContext('PostgreSQL');
+        const nodes = Array.from({ length: 150000 }, (_, index) => makeNode({ id: `n${index}` }));
+        const edges = shape === 'fan-out' ? nodes.slice(1).map(node => makeEdge('n0', node.id)) : [];
+        calculateEnhancedMetrics(ctx, nodes, edges);
+
+        expect(ctx.stats.criticalPathLength).toBe(shape === 'fan-out' ? 2 : 1);
+        expect(ctx.stats.maxFanOut).toBe(shape === 'fan-out' ? 149999 : 0);
+    });
+
+    it('keeps a finite path estimate through a cycle with an exit branch', () => {
+        const ctx = createFreshContext('PostgreSQL');
+        const nodes = ['root', 'a', 'b', 'leaf'].map(id => makeNode({ id }));
+        calculateEnhancedMetrics(ctx, nodes, [makeEdge('root', 'a'), makeEdge('a', 'b'), makeEdge('b', 'a'), makeEdge('b', 'leaf')]);
+
+        expect(ctx.stats.criticalPathLength).toBe(4);
+    });
+
     it('calculates max CTE depth', () => {
         const ctx = createFreshContext('PostgreSQL');
         const nodes = [

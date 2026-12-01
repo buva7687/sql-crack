@@ -116,6 +116,42 @@ function makeFileAnalysis(
 // --- Tests ---
 
 describe('LineageBuilder', () => {
+    it.each(['upstream', 'downstream'] as const)('keeps depth-limited %s reachability independent of edge order', direction => {
+        const dependencies = [['A', 'B'], ['B', 'C'], ['A', 'C'], ['C', 'D'], ['D', 'A']];
+        for (const ordered of [dependencies, [...dependencies].reverse()]) {
+            const builder = new LineageBuilder();
+            for (const name of ['A', 'B', 'C', 'D']) {
+                builder.nodes.set(name, { id: name, name, type: 'table', metadata: {} });
+            }
+            for (const [from, to] of ordered) {
+                const [sourceId, targetId] = direction === 'downstream' ? [from, to] : [to, from];
+                (builder as any).addEdge({ id: `${sourceId}->${targetId}`, sourceId, targetId, type: 'direct', metadata: {} });
+            }
+            const traverse = direction === 'downstream' ? builder.getDownstream.bind(builder) : builder.getUpstream.bind(builder);
+            expect(traverse('A', 0)).toEqual([]);
+            expect(traverse('A', 1).map(node => node.id).sort()).toEqual(['B', 'C']);
+            expect(traverse('A', 2).map(node => node.id).sort()).toEqual(['B', 'C', 'D']);
+            expect(traverse('A', -1).map(node => node.id).sort()).toEqual(['B', 'C', 'D']);
+        }
+    });
+
+    it('uses the shortest route when applying a downstream depth limit', () => {
+        const filePath = '/shortcut.sql';
+        const sql = `CREATE TABLE origin (id INT);
+            CREATE VIEW long_route AS SELECT id FROM origin;
+            CREATE VIEW shared AS SELECT id FROM long_route UNION ALL SELECT id FROM origin;
+            CREATE VIEW leaf AS SELECT id FROM shared;`;
+        const definitions = new SchemaExtractor().extractDefinitions(sql, filePath, 'PostgreSQL');
+        const { references, queries } = new ReferenceExtractor().extractReferencesWithStatus(sql, filePath, 'PostgreSQL');
+        const builder = new LineageBuilder({ includeExternal: true, includeColumns: false, dialect: 'PostgreSQL' });
+        const graph = builder.buildFromIndex(makeIndex(definitions, new Map([
+            [filePath, makeFileAnalysis(filePath, definitions, references, queries)],
+        ])));
+
+        expect(graph.getDownstream('table:origin', 2).map(node => node.name).sort())
+            .toEqual(['leaf', 'long_route', 'shared']);
+    });
+
     it.each([
         ['', 2],
         ['INSERT INTO orders (amount) SELECT amount FROM report;', 3],
