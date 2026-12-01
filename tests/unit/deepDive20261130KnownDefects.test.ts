@@ -10,6 +10,7 @@ import { ReferenceExtractor } from '../../src/workspace/extraction/referenceExtr
 import { LineageBuilder } from '../../src/workspace/lineage/lineageBuilder';
 import type { FlowNode, SqlDialect } from '../../src/webview/types';
 import type { FileAnalysis, WorkspaceIndex } from '../../src/workspace/types';
+import { growthAt8x, LINEAR_GROWTH_LIMIT } from '../helpers/workBounds';
 
 /**
  * Regression contracts for defects confirmed by the 2026-11-30 deep dive.
@@ -36,12 +37,6 @@ function flow(sql: string, dialect: SqlDialect): { tables: string[]; partial: bo
 function workspaceTables(sql: string, dialect: SqlDialect): string[] {
     const { references } = new ReferenceExtractor().extractReferencesWithStatus(sql, 'f.sql', dialect);
     return [...new Set(references.map(ref => ref.tableName.toLowerCase()))].sort();
-}
-
-function milliseconds(run: () => void): number {
-    const start = performance.now();
-    run();
-    return performance.now() - start;
 }
 
 describe('S1: Workspace lineage parses on the extension host', () => {
@@ -74,23 +69,23 @@ describe('S1: Workspace lineage parses on the extension host', () => {
 
 describe('P1-P3: quadratic scans', () => {
     it('handles repeated infix operators without rescanning the growing prefix', () => {
-        const sql = 'SELECT id FROM t WHERE ' + Array.from({ length: 4000 }, () => "name RLIKE 'x'").join(' AND ');
-        expect(milliseconds(() => rewriteDatabricksSyntax(sql))).toBeLessThan(500);
-    });
-    // Limits are roughly 5x below the current cost and 10x above a linear scan.
-    it('P1: rewrites Databricks SQL containing a 20 KB commented-out block quickly', () => {
-        const sql = 'SELECT a FROM t;\n' + '-- SELECT a, b FROM old_table WHERE x = 1 AND y = 2 ----\n'.repeat(360) + 'SELECT b FROM u';
-        expect(milliseconds(() => rewriteDatabricksSyntax(sql))).toBeLessThan(100);
+        const sql = (count: number) => 'SELECT id FROM t WHERE ' + Array.from({ length: count }, () => "name RLIKE 'x'").join(' AND ');
+        expect(growthAt8x(500, sql, rewriteDatabricksSyntax)).toBeLessThan(LINEAR_GROWTH_LIMIT);
     });
 
-    it('P2: annotates Databricks SQL containing a 40 KB string literal quickly', () => {
-        const sql = `INSERT INTO t VALUES (1, '${'{"k":1},'.repeat(5000)}')`;
-        expect(milliseconds(() => collectDatabricksAnnotations(sql))).toBeLessThan(120);
+    it('P1: rewrites Databricks SQL containing a commented-out block in linear time', () => {
+        const sql = (lines: number) => 'SELECT a FROM t;\n' + '-- SELECT a, b FROM old_table WHERE x = 1 AND y = 2 ----\n'.repeat(lines) + 'SELECT b FROM u';
+        expect(growthAt8x(100, sql, rewriteDatabricksSyntax)).toBeLessThan(LINEAR_GROWTH_LIMIT);
     });
 
-    it('P3: detects the dialect of SQL with 30,000 blank lines quickly', () => {
-        const sql = `SELECT a${'\n'.repeat(30_000)}FROM t`;
-        expect(milliseconds(() => detectDialect(sql))).toBeLessThan(60);
+    it('P2: annotates Databricks SQL containing a long string literal in linear time', () => {
+        const sql = (count: number) => `INSERT INTO t VALUES (1, '${'{"k":1},'.repeat(count)}')`;
+        expect(growthAt8x(1000, sql, collectDatabricksAnnotations)).toBeLessThan(LINEAR_GROWTH_LIMIT);
+    });
+
+    it('P3: detects the dialect of SQL with many blank lines in linear time', () => {
+        const sql = (lines: number) => `SELECT a${'\n'.repeat(lines)}FROM t`;
+        expect(growthAt8x(5000, sql, detectDialect)).toBeLessThan(LINEAR_GROWTH_LIMIT);
     });
 });
 

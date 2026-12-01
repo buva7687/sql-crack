@@ -22,7 +22,8 @@
 
 - [ ] Merge or fast-forward the validated release commit to `main` and push `main`.
 - [ ] Do **not** create the version tag or publish to either registry manually.
-- [ ] The push to `main` triggers `.github/workflows/release.yml`, which repeats the release gates, creates the GitHub release/tag, and publishes the same VSIX to configured registries.
+- [ ] The push to `main` triggers `.github/workflows/release.yml`, which waits for the Tests workflow to pass on that commit, repeats the release gates, creates the GitHub release/tag, and publishes the same VSIX to configured registries.
+- [ ] Confirm the **Tests** and **Release** runs for the merge commit are green on `main`. If a release job failed for a reason unrelated to the code, use **Re-run failed jobs**.
 - [ ] Confirm the GitHub release contains `sql-crack-vX.Y.Z.vsix`.
 - [ ] Confirm the version appears on the VS Code Marketplace and Open VSX.
 

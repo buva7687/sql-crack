@@ -8,6 +8,7 @@
 import { parseSql, parseSqlBatch } from '../../../src/webview/sqlParser';
 import { ReferenceExtractor, SchemaExtractor } from '../../../src/workspace/extraction';
 import type { SqlDialect } from '../../../src/webview/types';
+import { countSqlScans } from '../../helpers/workBounds';
 
 const flow = (sql: string, dialect: SqlDialect) => parseSql(sql, dialect, { allowDialectFallback: false });
 const workspaceTables = (sql: string, dialect: SqlDialect): string[] => {
@@ -147,18 +148,23 @@ describe('SELECT INTO navigation after leading comments and earlier statements',
 });
 
 describe('large CTE chains stay fast', () => {
-    const time = (sql: string) => {
-        const start = performance.now();
-        const result = flow(sql, 'PostgreSQL');
-        return { result, elapsedMs: performance.now() - start };
+    const measure = (sql: string) => {
+        let result!: ReturnType<typeof flow>;
+        const scans = countSqlScans(sql, () => { result = flow(sql, 'PostgreSQL'); });
+        return { result, scans };
+    };
+    // About 15 and 1 now; 222 and 70 when downstream SQL was scanned once per CTE.
+    const expectBoundedScans = (scans: ReturnType<typeof countSqlScans>) => {
+        expect(scans.mask).toBeLessThan(40);
+        expect(scans.relations).toBeLessThan(5);
     };
 
     it('star-projection chains', () => {
         const ctes = ['cte_0 AS (SELECT ' + Array.from({ length: 20 }, (_, j) => `c${j}`).join(', ') + ' FROM base_table)'];
         for (let i = 1; i < 140; i++) { ctes.push(`cte_${i} AS (SELECT p.*, p.c0 + ${i} AS x${i} FROM cte_${i - 1} p)`); }
-        const { result, elapsedMs } = time(`WITH ${ctes.join(',\n')}\nSELECT c0 FROM cte_139`);
+        const { result, scans } = measure(`WITH ${ctes.join(',\n')}\nSELECT c0 FROM cte_139`);
         expect(result.error).toBeUndefined();
-        expect(elapsedMs).toBeLessThan(2000);
+        expectBoundedScans(scans);
     });
 
     it('keyword-named qualified columns in every CTE', () => {
@@ -166,9 +172,9 @@ describe('large CTE chains stay fast', () => {
         for (let i = 1; i < 140; i++) {
             ctes.push(`cte_${i} AS (SELECT p.id, p.offset, p.limit, p.order FROM cte_${i - 1} p JOIN dim d ON p.offset = d.offset WHERE p.limit > 0)`);
         }
-        const { result, elapsedMs } = time(`WITH ${ctes.join(',\n')}\nSELECT id FROM cte_139`);
+        const { result, scans } = measure(`WITH ${ctes.join(',\n')}\nSELECT id FROM cte_139`);
         expect(result.error).toBeUndefined();
         expect(result.hints.some(hint => hint.message.includes('dead column'))).toBe(true);
-        expect(elapsedMs).toBeLessThan(2000);
+        expectBoundedScans(scans);
     });
 });

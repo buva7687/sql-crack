@@ -138,9 +138,22 @@ jobs:
           path: ${{ runner.temp }}/release-tools.tar.gz
           if-no-files-found: error
 
+  # A push to main starts this workflow and Tests at the same time. Without this
+  # job a release could be published while Tests was failing on the same commit,
+  # as happened for v1.0.2. Retries rebuild a published tag.
+  tests:
+    needs: check
+    if: needs.check.outputs.should_release == 'true' && needs.check.outputs.release_mode == 'full-release'
+    uses: ./.github/workflows/test.yml
+
   build:
-    needs: [check, release-tools]
-    if: needs.check.outputs.should_release == 'true'
+    needs: [check, release-tools, tests]
+    # The status function lets targeted retries build although tests is skipped.
+    if: >-
+      ${{ !cancelled() && needs.check.outputs.should_release == 'true' &&
+      needs.release-tools.result == 'success' &&
+      (needs.tests.result == 'success' ||
+       (needs.tests.result == 'skipped' && needs.check.outputs.release_mode != 'full-release')) }}
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -244,7 +257,10 @@ jobs:
 
   release:
     needs: [check, build]
-    if: needs.check.outputs.release_mode == 'full-release' || needs.check.outputs.release_mode == 'github-release'
+    if: >-
+      ${{ !cancelled() && needs.build.result == 'success' &&
+      (needs.check.outputs.release_mode == 'full-release' ||
+       needs.check.outputs.release_mode == 'github-release') }}
     runs-on: ubuntu-latest
     timeout-minutes: 15
     permissions:

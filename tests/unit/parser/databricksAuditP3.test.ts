@@ -2,6 +2,7 @@ import { detectDialect, parseSqlBatch } from '../../../src/webview/sqlParser';
 import { rewriteDatabricksSyntax } from '../../../src/webview/parser/dialects/databricks';
 import { ReferenceExtractor, SchemaExtractor } from '../../../src/workspace/extraction';
 import type { FlowNode, ParseResult } from '../../../src/webview/types';
+import { growthAt8x, LINEAR_GROWTH_LIMIT } from '../../helpers/workBounds';
 
 function flatten(nodes: FlowNode[]): FlowNode[] {
     return nodes.flatMap(node => [node, ...flatten(node.children ?? [])]);
@@ -97,10 +98,8 @@ describe('identifiers named like RLIKE and REGEXP', () => {
 
 describe('unclosed parentheses', () => {
     it('rewrite in linear time', () => {
-        const sql = `SELECT ${'CAST('.repeat(20000)}${'STRUCT('.repeat(20000)} FROM t`;
-        const start = Date.now();
-        rewriteDatabricksSyntax(sql);
-        expect(Date.now() - start).toBeLessThan(1000);
+        const sql = (count: number) => `SELECT ${'CAST('.repeat(count)}${'STRUCT('.repeat(count)} FROM t`;
+        expect(growthAt8x(1000, sql, rewriteDatabricksSyntax)).toBeLessThan(LINEAR_GROWTH_LIMIT);
     });
 });
 

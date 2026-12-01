@@ -58,6 +58,20 @@ describe('performance CI wiring', () => {
         expect(publishIndex).toBeGreaterThan(auditIndex);
     });
 
+    it('builds a full release only after the Tests workflow passes on the same commit', () => {
+        const job = (name: string) => releaseWorkflowSource.split(`\n  ${name}:\n`)[1].split(/\n {2}[\w-]+:\n/)[0];
+
+        expect(testWorkflowSource).toContain('  workflow_call:');
+        expect(job('tests')).toContain('uses: ./.github/workflows/test.yml');
+        expect(job('build')).toContain('needs: [check, release-tools, tests]');
+        expect(job('build')).toContain("needs.tests.result == 'success'");
+        expect(job('build')).toContain("needs.tests.result == 'skipped' && needs.check.outputs.release_mode != 'full-release'");
+        // Tests is skipped on retries, and a plain condition would then skip this job too.
+        expect(job('release')).toContain("!cancelled() && needs.build.result == 'success'");
+        // The release run must not cancel the Tests run for the same push.
+        expect(testWorkflowSource).toContain('group: tests-${{ github.workflow }}-');
+    });
+
     it('serializes release attempts and requires the GitHub release for automated publishing', () => {
         const concurrencyIndex = releaseWorkflowSource.indexOf('concurrency:');
         const releaseGroupIndex = releaseWorkflowSource.indexOf('group: release-${{ github.workflow }}');

@@ -180,7 +180,8 @@ describe('CI parse performance gate', () => {
             expect(result.tableUsage.size).toBe(cteCount);
             expect(result.hints.some(hint => hint.message.includes('dead column'))).toBe(true);
         }
-        const budgetMs = 1500 * PERF_BUDGET_MULTIPLIER;
+        // 0.5-1 s on hosted runners; the quadratic version took over 5 s on a fast laptop.
+        const budgetMs = 3000 * PERF_BUDGET_MULTIPLIER;
         console.log(`[perf] independent CTE dead-column analysis: median ${median(durations).toFixed(2)}ms; budget ${budgetMs}ms`);
         expect(median(durations)).toBeLessThanOrEqual(budgetMs);
     });
