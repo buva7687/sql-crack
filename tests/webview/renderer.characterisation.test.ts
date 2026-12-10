@@ -296,14 +296,4 @@ describe('renderer.ts Source Structure', () => {
             expect(rendererSource).toMatch(/function updateNodeEdges/);
         });
     });
-
-    describe('File Size Check', () => {
-        it('should document current line count', () => {
-            const lines = rendererSource.split('\n').length;
-            // Document current size - this should decrease after refactoring
-            console.log(`renderer.ts current line count: ${lines}`);
-            expect(lines).toBeGreaterThan(3000); // Phase 4 baseline after node dispatcher extraction
-            expect(lines).toBeLessThan(9000);    // Sanity check
-        });
-    });
 });

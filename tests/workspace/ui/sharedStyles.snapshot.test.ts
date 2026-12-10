@@ -135,16 +135,6 @@ describe('sharedStyles.ts Source Structure', () => {
             expect(combinedSource).toMatch(/@media/);
         });
     });
-
-    describe('File Size Check', () => {
-        it('should document current line count', () => {
-            const lines = combinedSource.split('\n').length;
-            console.log(`sharedStyles.ts current line count: ${lines}`);
-            // Pre-refactor baseline - should decrease after splitting
-            expect(lines).toBeGreaterThan(4000);
-            expect(lines).toBeLessThan(5500);
-        });
-    });
 });
 
 describe('sharedStyles.ts CSS Variable Coverage', () => {

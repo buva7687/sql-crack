@@ -53,7 +53,7 @@ jest.mock('../../src/logger', () => ({
 }));
 
 import * as vscode from 'vscode';
-import { normalizeDialect, activate, deactivate } from '../../src/extension';
+import { activate, deactivate } from '../../src/extension';
 import { VisualizationPanel } from '../../src/visualizationPanel';
 import { logger } from '../../src/logger';
 import { isAggregateFunction } from '../../src/dialects/functionRegistry';
@@ -64,29 +64,6 @@ import { DiagnosticsClient } from '../../src/diagnosticsClient';
 // ============================================================
 
 describe('Extension Activation Wiring', () => {
-    describe('normalizeDialect', () => {
-        it('maps "SQL Server" to "TransactSQL"', () => {
-            expect(normalizeDialect('SQL Server')).toBe('TransactSQL');
-        });
-
-        it('maps "PL/SQL" to "Oracle"', () => {
-            expect(normalizeDialect('PL/SQL')).toBe('Oracle');
-        });
-
-        it('passes through standard dialect names unchanged', () => {
-            expect(normalizeDialect('PostgreSQL')).toBe('PostgreSQL');
-            expect(normalizeDialect('MySQL')).toBe('MySQL');
-            expect(normalizeDialect('Snowflake')).toBe('Snowflake');
-            expect(normalizeDialect('BigQuery')).toBe('BigQuery');
-            expect(normalizeDialect('Hive')).toBe('Hive');
-            expect(normalizeDialect('Redshift')).toBe('Redshift');
-            expect(normalizeDialect('SQLite')).toBe('SQLite');
-            expect(normalizeDialect('TransactSQL')).toBe('TransactSQL');
-            expect(normalizeDialect('Oracle')).toBe('Oracle');
-            expect(normalizeDialect('Teradata')).toBe('Teradata');
-        });
-    });
-
     describe('Command registration', () => {
         it('package.json declares all expected commands', () => {
             // Read package.json to verify command declarations

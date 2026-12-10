@@ -12,13 +12,15 @@ describe('extension.ts', () => {
             expect(normalizeDialect('PL/SQL')).toBe('Oracle');
         });
 
-        it('returns unchanged dialect for others', () => {
-            expect(normalizeDialect('MySQL')).toBe('MySQL');
-            expect(normalizeDialect('PostgreSQL')).toBe('PostgreSQL');
-            expect(normalizeDialect('TransactSQL')).toBe('TransactSQL');
-            expect(normalizeDialect('Oracle')).toBe('Oracle');
-            expect(normalizeDialect('BigQuery')).toBe('BigQuery');
-            expect(normalizeDialect('Snowflake')).toBe('Snowflake');
+        it.each([
+            'MySQL', 'PostgreSQL', 'Snowflake', 'BigQuery', 'Redshift', 'Hive', 'SQLite',
+            'TransactSQL', 'Oracle', 'Teradata', 'Athena', 'Trino', 'MariaDB',
+        ])('returns %s unchanged', (dialect) => {
+            expect(normalizeDialect(dialect)).toBe(dialect);
+        });
+
+        it('maps Presto to Trino', () => {
+            expect(normalizeDialect('Presto')).toBe('Trino');
         });
 
         it('matches known dialects and aliases case-insensitively', () => {
@@ -30,6 +32,7 @@ describe('extension.ts', () => {
 
         it('falls back to MySQL for empty or unknown values', () => {
             expect(normalizeDialect('')).toBe('MySQL');
+            expect(normalizeDialect('   ')).toBe('MySQL');
             expect(normalizeDialect('NotADialect')).toBe('MySQL');
             expect(normalizeDialect(undefined as unknown as string)).toBe('MySQL');
         });
