@@ -68,14 +68,13 @@ export function getMessageHandlingScriptFragment(): string {
                     }
                     syncGraphContextUi();
                     break;
-                case 'lineageResult':
                 case 'upstreamResult':
                 case 'downstreamResult':
                     if (!isLatestWorkspaceResponse(message)) break;
                     if (currentViewMode !== 'lineage') break;
                     if (lineageContent && message.data) {
-                        const nodes = message.data.nodes || message.data.result?.nodes || [];
-                        let html = '<h2>' + (message.command === 'upstreamResult' ? 'Upstream' : message.command === 'downstreamResult' ? 'Downstream' : 'Lineage') + ' Analysis</h2>';
+                        const nodes = message.data.nodes || [];
+                        let html = '<h2>' + (message.command === 'upstreamResult' ? 'Upstream' : 'Downstream') + ' Analysis</h2>';
                         html += '<p style="color: var(--text-muted); margin-bottom: 16px;">Found ' + nodes.length + ' related nodes</p>';
                         html += '<div style="display: grid; gap: 8px;">';
                         nodes.forEach(n => {
@@ -159,9 +158,6 @@ export function getMessageHandlingScriptFragment(): string {
                     if (!isLatestWorkspaceResponse(message)) break;
                     if (currentViewMode !== 'lineage') break;
                     handleColumnLineageResult(message.data);
-                    break;
-                case 'columnSelectionCleared':
-                    clearColumnHighlighting();
                     break;
                 case 'impactFormResult':
                     if (!isLatestWorkspaceResponse(message)) break;

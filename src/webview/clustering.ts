@@ -5,7 +5,7 @@
  * and improve rendering performance.
  */
 
-import { FlowNode, FlowEdge } from './types';
+import { FlowNode } from './types';
 
 /**
  * Represents a cluster of related nodes
@@ -50,13 +50,6 @@ let config: ClusteringConfig = { ...DEFAULT_CONFIG };
  */
 export function setClusteringConfig(newConfig: Partial<ClusteringConfig>): void {
     config = { ...config, ...newConfig };
-}
-
-/**
- * Get current clustering configuration
- */
-export function getClusteringConfig(): ClusteringConfig {
-    return { ...config };
 }
 
 /**
@@ -207,59 +200,6 @@ export function createClusters(
 }
 
 /**
- * Filter nodes based on cluster expansion state
- *
- * @param nodes - All nodes in the graph
- * @param clusters - Active clusters
- * @returns Filtered nodes (expanded clusters show their nodes)
- */
-export function filterNodesByClusters(
-    nodes: FlowNode[],
-    clusters: NodeCluster[]
-): FlowNode[] {
-    if (clusters.length === 0) {
-        return nodes;
-    }
-
-    const visibleNodes: FlowNode[] = [];
-    const expandedClusterNodeIds = new Set<string>();
-
-    // Collect node IDs from expanded clusters
-    for (const cluster of clusters) {
-        if (cluster.expanded) {
-            for (const nodeId of cluster.nodeIds) {
-                expandedClusterNodeIds.add(nodeId);
-            }
-        }
-    }
-
-    // If a cluster is collapsed, hide its nodes
-    for (const node of nodes) {
-        const isInCluster = clusters.some(c => c.nodeIds.includes(node.id));
-        if (!isInCluster || expandedClusterNodeIds.has(node.id)) {
-            visibleNodes.push(node);
-        }
-    }
-
-    return visibleNodes;
-}
-
-/**
- * Filter edges based on cluster expansion state
- *
- * @param edges - All edges in the graph
- * @param visibleNodes - Nodes that are currently visible
- * @returns Filtered edges (only edges between visible nodes)
- */
-export function filterEdgesByClusters(
-    edges: FlowEdge[],
-    visibleNodes: FlowNode[]
-): FlowEdge[] {
-    const visibleNodeIds = new Set(visibleNodes.map(n => n.id));
-    return edges.filter(e => visibleNodeIds.has(e.source) && visibleNodeIds.has(e.target));
-}
-
-/**
  * Toggle cluster expansion state
  *
  * @param cluster - Cluster to toggle
@@ -270,26 +210,6 @@ export function toggleCluster(cluster: NodeCluster, clusters: NodeCluster[]): No
     return clusters.map(c =>
         c.id === cluster.id ? { ...c, expanded: !c.expanded } : c
     );
-}
-
-/**
- * Expand all clusters
- *
- * @param clusters - All clusters
- * @returns Updated clusters array
- */
-export function expandAllClusters(clusters: NodeCluster[]): NodeCluster[] {
-    return clusters.map(c => ({ ...c, expanded: true }));
-}
-
-/**
- * Collapse all clusters
- *
- * @param clusters - All clusters
- * @returns Updated clusters array
- */
-export function collapseAllClusters(clusters: NodeCluster[]): NodeCluster[] {
-    return clusters.map(c => ({ ...c, expanded: false }));
 }
 
 /**
@@ -308,24 +228,4 @@ export function shouldCluster(nodeCount: number): boolean {
  */
 export function getClusterForNode(nodeId: string, clusters: NodeCluster[]): NodeCluster | undefined {
     return clusters.find(c => c.nodeIds.includes(nodeId));
-}
-
-/**
- * Get color for cluster type
- */
-export function getClusterColor(type: ClusterType): string {
-    const colors: Record<ClusterType, string> = {
-        tables: '#4CAF50',
-        joins: '#2196F3',
-        filters: '#FF9800',
-        aggregates: '#9C27B0',
-        sorts: '#00BCD4',
-        ctes: '#FF5722',
-        subqueries: '#795548',
-        windows: '#607D8B',
-        unions: '#E91E63',
-        cases: '#3F51B5',
-        other: '#9E9E9E'
-    };
-    return colors[type];
 }

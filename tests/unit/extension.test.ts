@@ -1,6 +1,7 @@
 import { readFileSync } from 'fs';
 import { join } from 'path';
 import { normalizeDialect } from '../../src/extension';
+import { hasExecutableSql } from '../../src/webview/parser/dialects/jinjaPreprocessor';
 
 describe('extension.ts', () => {
     describe('normalizeDialect', () => {
@@ -88,14 +89,27 @@ describe('extension isSqlLikeDocument logic', () => {
     });
 });
 
-describe('extension hasExecutableSql logic', () => {
-    const source = readFileSync(join(__dirname, '../../src/extension.ts'), 'utf8');
+describe('hasExecutableSql', () => {
+    it.each([
+        ['', false],
+        ['   \n\t', false],
+        ['-- only a comment', false],
+        ['/* block */ -- and line', false],
+        ['{# jinja comment #}', false],
+        ['SELECT 1', true],
+        ['-- note\nSELECT 1', true],
+        ["{{ config(materialized='table') }} SELECT id FROM t", true],
+    ])('%p -> %p', (sql, expected) => {
+        expect(hasExecutableSql(sql)).toBe(expected);
+    });
 
-    it('preprocesses Jinja and strips comments before checking for executable SQL', () => {
-        expect(source).toContain("from './webview/parser/dialects/jinjaPreprocessor'");
-        expect(source).toContain('const { rewritten } = preprocessJinjaTemplates(sql);');
-        expect(source).toContain('stripSqlComments(rewritten, { preserveHashTempIdentifiers: false })');
-        expect(source).toContain('.trim().length > 0');
+    it('is shared by the extension host and the SQL Flow webview', () => {
+        const extension = readFileSync(join(__dirname, '../../src/extension.ts'), 'utf8');
+        const webview = readFileSync(join(__dirname, '../../src/webview/index.ts'), 'utf8');
+        expect(extension).toContain("import { hasExecutableSql } from './webview/parser/dialects/jinjaPreprocessor';");
+        expect(webview).toContain("import { hasExecutableSql } from './parser/dialects/jinjaPreprocessor';");
+        expect(extension).not.toContain('function hasExecutableSql(');
+        expect(webview).not.toContain('function hasExecutableSql(');
     });
 });
 

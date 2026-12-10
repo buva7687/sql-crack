@@ -23,7 +23,7 @@ describe('zero-gravity rendering performance guards', () => {
     });
 
     it('resets cluster expansion state for new query renders', () => {
-        const body = rendererSource.match(/if \(shouldResetCloudState\) {[\s\S]*?}\n\n {4}\/\/ Reset highlight state/)?.[0] || '';
+        const body = rendererSource.match(/if \(shouldResetCloudState\) {[\s\S]*?\n {4}}\n/)?.[0] || '';
 
         expect(body).toContain('currentClusters = [];');
         expect(body).toContain('clusterNodeMap = new Map();');

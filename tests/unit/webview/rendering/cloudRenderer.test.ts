@@ -1,6 +1,6 @@
 /**
  * Tests for cloudRenderer using shared fake DOM helper.
- * Covers layout helpers, renderCloudSubflow, and renderSubflow.
+ * Covers renderCloudSubflow.
  */
 
 import {
@@ -11,12 +11,8 @@ import {
 } from '../../../helpers/fakeDom';
 import type { FlowEdge, FlowNode } from '../../../../src/webview/types';
 import {
-    layoutSubflowNodes,
-    layoutSubflowNodesVertical,
     renderCloudSubflow,
-    renderSubflow,
     type RenderCloudSubflowOptions,
-    type RenderSubflowOptions,
 } from '../../../../src/webview/rendering/cloudRenderer';
 
 // ============================================================
@@ -57,71 +53,6 @@ function makeCloudOptions(overrides: Partial<RenderCloudSubflowOptions> = {}): R
         ...overrides,
     };
 }
-
-function makeSubflowOptions(overrides: Partial<RenderSubflowOptions> = {}): RenderSubflowOptions {
-    return {
-        childEdges: [],
-        children: [],
-        containerHeight: 200,
-        containerWidth: 300,
-        group: fakeGroup(),
-        isDarkTheme: true,
-        offsetX: 0,
-        offsetY: 0,
-        parentNode: makeNode({ id: 'parent-1' }),
-        getNodeIcon: () => 'T',
-        truncate: (v: string, max: number) => (v.length > max ? v.slice(0, max) + '...' : v),
-        ...overrides,
-    };
-}
-
-// ============================================================
-// Layout helpers (no DOM needed)
-// ============================================================
-
-describe('cloudRenderer layout helpers', () => {
-    it('returns fallback dimensions for empty horizontal and vertical subflows', () => {
-        expect(layoutSubflowNodes([], [])).toEqual({ width: 200, height: 100 });
-        expect(layoutSubflowNodesVertical([], [])).toEqual({ width: 120, height: 100 });
-    });
-
-    it('lays out horizontal subflows left-to-right and sizes nodes by label length', () => {
-        const children = [
-            makeNode({ id: 'a', label: 'short' }),
-            makeNode({ id: 'b', label: 'much_longer_label' }),
-        ];
-        const edges: FlowEdge[] = [{ id: 'e1', source: 'a', target: 'b' }];
-
-        const size = layoutSubflowNodes(children, edges);
-
-        expect(size.width).toBeGreaterThan(0);
-        expect(size.height).toBeGreaterThan(0);
-        expect(children[0].width).toBeGreaterThanOrEqual(80);
-        expect(children[1].width).toBeGreaterThan(children[0].width);
-        expect(children[1].x).toBeGreaterThan(children[0].x);
-    });
-
-    it('lays out vertical subflows top-to-bottom with fixed node sizes', () => {
-        const children = [
-            makeNode({ id: 'a', label: 'A' }),
-            makeNode({ id: 'b', label: 'B' }),
-            makeNode({ id: 'c', label: 'C' }),
-        ];
-        const edges: FlowEdge[] = [
-            { id: 'e1', source: 'a', target: 'b' },
-            { id: 'e2', source: 'b', target: 'c' },
-        ];
-
-        const size = layoutSubflowNodesVertical(children, edges);
-
-        expect(size.width).toBeGreaterThan(0);
-        expect(size.height).toBeGreaterThan(0);
-        expect(children.every(child => child.width === 180)).toBe(true);
-        expect(children.every(child => child.height === 60)).toBe(true);
-        expect(children[1].y).toBeGreaterThan(children[0].y);
-        expect(children[2].y).toBeGreaterThan(children[1].y);
-    });
-});
 
 // ============================================================
 // renderCloudSubflow (DOM rendering)
@@ -393,187 +324,5 @@ describe('renderCloudSubflow', () => {
         const rect = childGroup.children[0];
         expect(rect.attrs.get('x')).toBe('60');  // 50 + 10
         expect(rect.attrs.get('y')).toBe('50');  // 30 + 20
-    });
-});
-
-// ============================================================
-// renderSubflow (DOM rendering)
-// ============================================================
-
-describe('renderSubflow', () => {
-    beforeEach(() => installFakeDocument());
-    afterEach(() => uninstallFakeDocument());
-
-    it('creates defs with clipPath and a subflow group', () => {
-        const group = fakeGroup();
-        renderSubflow(makeSubflowOptions({ group }));
-
-        const fg = group as unknown as FakeElement;
-        expect(fg.children.length).toBe(2); // defs + subflowGroup
-
-        // defs → clipPath → clipRect
-        const defs = fg.children[0];
-        expect(defs.tagName).toBe('defs');
-        const clip = defs.children[0];
-        expect(clip.tagName).toBe('clipPath');
-        expect(clip.attrs.get('id')).toBe('clip-parent-1');
-        const clipRect = clip.children[0];
-        expect(clipRect.tagName).toBe('rect');
-        expect(clipRect.attrs.get('width')).toBe('300');
-        expect(clipRect.attrs.get('height')).toBe('200');
-    });
-
-    it('subflow group has correct class and clip-path reference', () => {
-        const group = fakeGroup();
-        renderSubflow(makeSubflowOptions({ group }));
-
-        const fg = group as unknown as FakeElement;
-        const subflowGroup = fg.children[1];
-        expect(subflowGroup.attrs.get('class')).toBe('subflow-group');
-        expect(subflowGroup.attrs.get('clip-path')).toBe('url(#clip-parent-1)');
-    });
-
-    it('renders background rect inside subflow group', () => {
-        const group = fakeGroup();
-        renderSubflow(makeSubflowOptions({ group }));
-
-        const fg = group as unknown as FakeElement;
-        const subflowGroup = fg.children[1];
-        // First child of subflow group is background rect
-        const bg = subflowGroup.children[0];
-        expect(bg.tagName).toBe('rect');
-        expect(bg.attrs.get('width')).toBe('300');
-        expect(bg.attrs.get('height')).toBe('200');
-        expect(bg.attrs.get('rx')).toBe('6');
-    });
-
-    it('renders edge paths between child nodes', () => {
-        const children = [
-            makeNode({ id: 'a', label: 'A', x: 0, y: 0, width: 100, height: 40 }),
-            makeNode({ id: 'b', label: 'B', x: 200, y: 0, width: 100, height: 40 }),
-        ];
-        const childEdges: FlowEdge[] = [{ id: 'e1', source: 'a', target: 'b' }];
-        const group = fakeGroup();
-
-        renderSubflow(makeSubflowOptions({ group, children, childEdges }));
-
-        const subflowGroup = (group as unknown as FakeElement).children[1];
-        // bg rect + 1 edge path + 2 child groups = 4
-        expect(subflowGroup.children.length).toBe(4);
-        const pathEl = subflowGroup.children[1];
-        expect(pathEl.tagName).toBe('path');
-        expect(pathEl.attrs.get('fill')).toBe('none');
-        expect(pathEl.attrs.get('stroke-width')).toBe('2');
-    });
-
-    it('skips edges with missing nodes', () => {
-        const children = [makeNode({ id: 'a', label: 'A' })];
-        const childEdges: FlowEdge[] = [{ id: 'e1', source: 'a', target: 'missing' }];
-        const group = fakeGroup();
-
-        renderSubflow(makeSubflowOptions({ group, children, childEdges }));
-
-        const subflowGroup = (group as unknown as FakeElement).children[1];
-        // bg rect + 1 child group (no edge path)
-        const paths = subflowGroup.children.filter(c => c.tagName === 'path');
-        expect(paths.length).toBe(0);
-    });
-
-    it('renders child nodes with rect, accent strip, icon, and label', () => {
-        const children = [makeNode({ id: 'n1', label: 'orders', type: 'table', width: 180, height: 60 })];
-        const group = fakeGroup();
-
-        renderSubflow(makeSubflowOptions({ group, children }));
-
-        const subflowGroup = (group as unknown as FakeElement).children[1];
-        // bg + child group
-        const childGroup = subflowGroup.children[1];
-        expect(childGroup.tagName).toBe('g');
-        expect(childGroup.attrs.get('class')).toBe('subflow-node');
-
-        // rect, accent, icon, label
-        expect(childGroup.children.length).toBe(4);
-        expect(childGroup.children[0].tagName).toBe('rect');
-        expect(childGroup.children[1].tagName).toBe('rect'); // accent strip
-        expect(childGroup.children[1].attrs.get('width')).toBe('3');
-        expect(childGroup.children[2].tagName).toBe('text'); // icon
-        expect(childGroup.children[3].tagName).toBe('text'); // label
-        expect(childGroup.children[3].textContent).toBe('orders');
-    });
-
-    it('uses dark theme colors when isDarkTheme is true', () => {
-        const children = [makeNode({ id: 'n1', label: 'A', width: 180, height: 60 })];
-        const group = fakeGroup();
-
-        renderSubflow(makeSubflowOptions({ group, children, isDarkTheme: true }));
-
-        const subflowGroup = (group as unknown as FakeElement).children[1];
-        const bg = subflowGroup.children[0];
-        expect(bg.attrs.get('fill')).toBe('rgba(0, 0, 0, 0.2)');
-
-        const childRect = subflowGroup.children[1].children[0];
-        expect(childRect.attrs.get('fill')).toBe('#1A1A1A');
-    });
-
-    it('uses light theme colors when isDarkTheme is false', () => {
-        const children = [makeNode({ id: 'n1', label: 'A', width: 180, height: 60 })];
-        const group = fakeGroup();
-
-        renderSubflow(makeSubflowOptions({ group, children, isDarkTheme: false }));
-
-        const subflowGroup = (group as unknown as FakeElement).children[1];
-        const bg = subflowGroup.children[0];
-        expect(bg.attrs.get('fill')).toBe('rgba(0, 0, 0, 0.03)');
-
-        const childRect = subflowGroup.children[1].children[0];
-        expect(childRect.attrs.get('fill')).toBe('#FFFFFF');
-    });
-
-    it('applies offset to clip rect and child positions', () => {
-        const children = [makeNode({ id: 'n1', label: 'A', x: 10, y: 20, width: 100, height: 40 })];
-        const group = fakeGroup();
-
-        renderSubflow(makeSubflowOptions({ group, children, offsetX: 50, offsetY: 30 }));
-
-        // Clip rect should be at offset
-        const defs = (group as unknown as FakeElement).children[0];
-        const clipRect = defs.children[0].children[0];
-        expect(clipRect.attrs.get('x')).toBe('50');
-        expect(clipRect.attrs.get('y')).toBe('30');
-
-        // Child node rect should be offset
-        const subflowGroup = (group as unknown as FakeElement).children[1];
-        const childRect = subflowGroup.children[1].children[0]; // skip bg
-        expect(childRect.attrs.get('x')).toBe('60');  // 50 + 10
-        expect(childRect.attrs.get('y')).toBe('50');  // 30 + 20
-    });
-
-    it('truncates child labels via truncate callback', () => {
-        const children = [makeNode({ id: 'n1', label: 'a_very_long_name', width: 180, height: 60 })];
-        const group = fakeGroup();
-        const truncate = jest.fn((v: string, max: number) => v.length > max ? v.slice(0, max) + '...' : v);
-
-        renderSubflow(makeSubflowOptions({ group, children, truncate }));
-
-        expect(truncate).toHaveBeenCalledWith('a_very_long_name', 14);
-    });
-
-    it('uses horizontal cubic bezier for edges (source right → target left)', () => {
-        const children = [
-            makeNode({ id: 'a', label: 'A', x: 0, y: 0, width: 100, height: 40 }),
-            makeNode({ id: 'b', label: 'B', x: 200, y: 0, width: 100, height: 40 }),
-        ];
-        const childEdges: FlowEdge[] = [{ id: 'e1', source: 'a', target: 'b' }];
-        const group = fakeGroup();
-
-        renderSubflow(makeSubflowOptions({ group, children, childEdges, offsetX: 0, offsetY: 0 }));
-
-        const subflowGroup = (group as unknown as FakeElement).children[1];
-        const pathEl = subflowGroup.children[1]; // after bg rect
-        const d = pathEl.attrs.get('d')!;
-        // Source: x + width = 100, y + height/2 = 20
-        // Target: x = 200, y + height/2 = 20
-        expect(d).toContain('M 100 20');
-        expect(d).toContain('200 20');
     });
 });

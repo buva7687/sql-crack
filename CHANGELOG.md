@@ -70,6 +70,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Bound Workspace lineage traversal caching by both result count and retained graph items. Large results remain complete without being retained in the cache.
 - Avoid repeated full edge scans when locating impacted objects, and use linear node-membership lookups in column-lineage fallbacks.
 - Wait for the complete Tests workflow to pass before building a release, and check parser scaling by work done instead of elapsed time so slow CI runners no longer fail correct code.
+- Remove unused SQL Flow and Workspace code, including Workspace message handlers the panel never used, and share the HTML-escaping, executable-SQL and table-key helpers that were copied between modules. Behaviour is unchanged.
 
 ## [1.0.2] - 2026-11-24
 

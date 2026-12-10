@@ -1,9 +1,9 @@
 import {
     formatDurationText,
     escapeHtmlText,
-    escapeForInlineScriptValue,
     generateNonce,
 } from '../../../../src/workspace/panel/text';
+import { escapeForInlineScriptValue } from '../../../../src/shared/stringUtils';
 
 describe('workspace/panel/text.ts', () => {
     describe('formatDurationText', () => {

@@ -47,7 +47,6 @@ export function createInitialViewState(vscodeTheme: string | undefined, defaultL
         currentSearchIndex: -1,
         focusModeEnabled: false,
         legendVisible: true,
-        highlightedColumnSources: [],
         isFullscreen: false,
         isDarkTheme: vscodeTheme !== 'light',
         isHighContrast: false,

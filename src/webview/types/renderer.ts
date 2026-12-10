@@ -37,7 +37,6 @@ export interface ViewState {
     currentSearchIndex: number;
     focusModeEnabled: boolean;
     legendVisible: boolean;
-    highlightedColumnSources: string[];
     isFullscreen: boolean;
     isDarkTheme: boolean;
     isHighContrast: boolean;

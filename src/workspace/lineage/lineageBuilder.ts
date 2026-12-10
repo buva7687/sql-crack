@@ -6,11 +6,19 @@ import { getStatementRelations, isQueryBackedTable } from '../statementRelations
 import {
     WorkspaceIndex,
     SchemaDefinition,
-    FileAnalysis,
-    TableReference
+    FileAnalysis
 } from '../types';
 import { ColumnInfo, ColumnReference, IndexedQueryAnalysis, Transformation } from '../extraction/types';
-import { escapeKeyComponent, getColumnKey, getDisplayName, getQualifiedKey, parseQualifiedKey, getIdentifierSemantics } from '../identifiers';
+import {
+    escapeKeyComponent,
+    getColumnKey,
+    getDefinitionKey,
+    getDisplayName,
+    getQualifiedKey,
+    getReferenceKey,
+    parseQualifiedKey,
+    getIdentifierSemantics,
+} from '../identifiers';
 import {
     dialectSupportsBackslashEscapes,
     dialectSupportsHashComments,
@@ -28,14 +36,6 @@ import {
 } from './types';
 
 const MAX_PRELOAD_CONCURRENCY = 20;
-
-function getDefinitionKey(definition: SchemaDefinition): string {
-    return getQualifiedKey(definition.name, definition.schema, definition);
-}
-
-function getReferenceKey(reference: TableReference): string {
-    return getQualifiedKey(reference.tableName, reference.schema, reference);
-}
 
 /**
  * Dialect lexing rules for the lineage builder's SQL scanning. Without a

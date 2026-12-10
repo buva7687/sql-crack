@@ -251,6 +251,7 @@ describe('XSS: lineageGraphRenderer column datatype escaping', () => {
     const source = readFileSync(join(__dirname, '../../src/workspace/ui/lineageGraphRenderer.ts'), 'utf8');
 
     it('should escape column dataType before injecting into SVG text', () => {
-        expect(source).toContain("this.escapeHtml(column.dataType)");
+        expect(source).toContain("escapeHtml(column.dataType)");
+        expect(source).toContain("import { escapeHtml } from '../../shared/stringUtils';");
     });
 });

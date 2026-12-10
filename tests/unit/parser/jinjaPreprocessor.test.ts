@@ -1,5 +1,5 @@
 import { parseSql } from '../../../src/webview/sqlParser';
-import { containsJinjaTemplates, preprocessJinjaTemplates } from '../../../src/webview/parser/dialects/jinjaPreprocessor';
+import { preprocessJinjaTemplates } from '../../../src/webview/parser/dialects/jinjaPreprocessor';
 
 describe('jinja preprocessor', () => {
     it('rewrites ref and source expressions to parser-friendly identifiers', () => {
@@ -119,12 +119,13 @@ FROM orders
     });
 
     it('detects jinja delimiters but skips template-literal false positives', () => {
-        expect(containsJinjaTemplates('{{ this }}')).toBe(true);
-        expect(containsJinjaTemplates('{{ adapter.dispatch(\"x\") }}')).toBe(true);
-        expect(containsJinjaTemplates('{% if x %}SELECT 1{% endif %}')).toBe(true);
-        expect(containsJinjaTemplates('{# comment #}\nSELECT 1')).toBe(true);
-        expect(containsJinjaTemplates('${id}{{"label"}}')).toBe(false);
-        expect(containsJinjaTemplates('SELECT 1')).toBe(false);
+        const hadJinja = (sql: string) => preprocessJinjaTemplates(sql).hadJinja;
+        expect(hadJinja('{{ this }}')).toBe(true);
+        expect(hadJinja('{{ adapter.dispatch(\"x\") }}')).toBe(true);
+        expect(hadJinja('{% if x %}SELECT 1{% endif %}')).toBe(true);
+        expect(hadJinja('{# comment #}\nSELECT 1')).toBe(true);
+        expect(hadJinja('${id}{{"label"}}')).toBe(false);
+        expect(hadJinja('SELECT 1')).toBe(false);
     });
 
     it('allows SQL Flow parsing on representative DBT SQL', () => {

@@ -138,19 +138,3 @@ export function getJoinColorFeature(joinType: string): string {
 
     return '#6366f1';
 }
-
-export function getJoinDescriptionFeature(joinType: string): string {
-    const type = joinType.toUpperCase();
-
-    if (type.includes('SEMI')) { return 'Returns left rows that have a match on the right; right columns are not returned'; }
-    if (type.includes('ANTI')) { return 'Returns left rows that have no match on the right'; }
-    if (type.includes('LATERAL VIEW')) { return 'Adds one row per element produced by the generator function'; }
-
-    if (type.includes('LEFT')) { return 'Returns all rows from left table, matched rows from right'; }
-    if (type.includes('RIGHT')) { return 'Returns all rows from right table, matched rows from left'; }
-    if (type.includes('FULL')) { return 'Returns all rows from both tables'; }
-    if (type.includes('CROSS')) { return 'Returns Cartesian product of both tables'; }
-    if (type.includes('INNER')) { return 'Returns only matching rows from both tables'; }
-
-    return 'Combines rows from two tables';
-}

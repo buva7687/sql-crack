@@ -5,105 +5,12 @@
  */
 
 import {
-    extractWindowFunctions,
     extractWindowFunctionDetails,
     extractAggregateFunctionDetails,
     extractCaseStatementDetails
 } from '../../../../src/webview/parser/extractors/functions';
 
 describe('Function Extractors', () => {
-    describe('extractWindowFunctions', () => {
-        it('returns empty array for null/undefined', () => {
-            expect(extractWindowFunctions(null)).toEqual([]);
-            expect(extractWindowFunctions(undefined)).toEqual([]);
-        });
-
-        it('returns empty array for non-array', () => {
-            expect(extractWindowFunctions('not an array')).toEqual([]);
-            expect(extractWindowFunctions({})).toEqual([]);
-        });
-
-        it('extracts window function with name', () => {
-            const columns = [{
-                expr: {
-                    name: 'ROW_NUMBER',
-                    over: {}
-                }
-            }];
-
-            const result = extractWindowFunctions(columns);
-
-            expect(result).toContain('ROW_NUMBER()');
-        });
-
-        it('extracts window function with nested name object', () => {
-            const columns = [{
-                expr: {
-                    name: { name: 'RANK' },
-                    over: {}
-                }
-            }];
-
-            const result = extractWindowFunctions(columns);
-
-            expect(result).toContain('RANK()');
-        });
-
-        it('extracts window function with value in name', () => {
-            const columns = [{
-                expr: {
-                    name: { value: 'DENSE_RANK' },
-                    over: {}
-                }
-            }];
-
-            const result = extractWindowFunctions(columns);
-
-            expect(result).toContain('DENSE_RANK()');
-        });
-
-        it('includes PARTITION BY clause', () => {
-            const columns = [{
-                expr: {
-                    name: 'ROW_NUMBER',
-                    over: {
-                        partitionby: [
-                            { column: 'dept_id' },
-                            { expr: { column: 'region' } }
-                        ]
-                    }
-                }
-            }];
-
-            const result = extractWindowFunctions(columns);
-
-            expect(result[0]).toContain('PARTITION BY');
-            expect(result[0]).toContain('dept_id');
-        });
-
-        it('defaults to WINDOW when no name found', () => {
-            const columns = [{
-                expr: {
-                    over: {}
-                }
-            }];
-
-            const result = extractWindowFunctions(columns);
-
-            expect(result[0]).toContain('WINDOW()');
-        });
-
-        it('skips columns without over clause', () => {
-            const columns = [
-                { expr: { name: 'SUM' } },  // No over = not a window function
-                { expr: { name: 'ROW_NUMBER', over: {} } }
-            ];
-
-            const result = extractWindowFunctions(columns);
-
-            expect(result).toHaveLength(1);
-        });
-    });
 
     describe('extractWindowFunctionDetails', () => {
         it('returns empty array for null/undefined', () => {

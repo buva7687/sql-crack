@@ -669,8 +669,6 @@ export function tryProcessDdlStatement(
     return null;
 }
 
-export const tryProcessCreateStatement = tryProcessDdlStatement;
-
 const SESSION_COMMAND_PATTERNS: Array<{
     pattern: RegExp;
     type: string;

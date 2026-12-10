@@ -17,7 +17,6 @@ export const CANVAS = {
 } as const;
 
 export type GridStyle = 'dots' | 'lines' | 'none';
-export type AccentPosition = 'left' | 'bottom';
 
 export const GRID_CONFIG = {
     cellSize: 20,
@@ -72,8 +71,6 @@ export const NODE_ACCENT_COLORS = {
         cluster: '#94A3B8',   // Slate-400
     },
 } as const;
-
-export type NodeAccentType = keyof typeof NODE_ACCENT_COLORS.light;
 
 /**
  * Get the accent color for a node type based on theme
@@ -158,21 +155,6 @@ export const UI_SURFACE = {
 
 /** Shared monospace font stack for code/SQL text across all webviews */
 export const MONO_FONT_STACK = "'SF Mono', Monaco, 'Cascadia Code', 'Menlo', 'Consolas', monospace";
-
-// ============================================================
-// Accent Strip Config
-// ============================================================
-
-export const ACCENT_STRIP = {
-    left: {
-        width: 3,
-        borderRadius: '6px 0 0 6px',
-    },
-    bottom: {
-        height: 3,
-        borderRadius: '0 0 6px 6px',
-    },
-} as const;
 
 // ============================================================
 // Workspace Node Colors (accent-only for dependency graphs)

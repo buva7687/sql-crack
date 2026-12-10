@@ -17,8 +17,8 @@ import { normalizeDialect } from '../shared/dialect';
 
 // Lineage modules
 import { LineageBuilder } from './lineage/lineageBuilder';
-import { LineageGraph, LineageNode } from './lineage/types';
-import { FlowAnalyzer, FlowResult } from './lineage/flowAnalyzer';
+import { LineageGraph } from './lineage/types';
+import { FlowAnalyzer } from './lineage/flowAnalyzer';
 import { ImpactAnalyzer, ImpactReport } from './lineage/impactAnalyzer';
 import { ColumnLineageTracker } from './lineage/columnLineage';
 
@@ -117,7 +117,6 @@ export class WorkspacePanel {
         useRegex: false,
         caseSensitive: false
     };
-    private _showHelp: boolean = false;
     /** Guard: true while rebuildAndRenderGraph() is running */
     private _isRebuilding: boolean = false;
     /** Guard: true after panel disposal starts/completes */
@@ -125,15 +124,12 @@ export class WorkspacePanel {
 
     // Lineage state
     private _lineageGraph: LineageGraph | null = null;
-    private _lineageBuilder: LineageBuilder | null = null;
     private _flowAnalyzer: FlowAnalyzer | null = null;
     private _impactAnalyzer: ImpactAnalyzer | null = null;
     private _columnLineageTracker: ColumnLineageTracker | null = null;
     private _lineageBuildPromise: Promise<void> | null = null;
     private _lineageBuildVersion = 0;
-    private _selectedLineageNode: LineageNode | null = null;
     private _currentImpactReport: ImpactReport | null = null;
-    private _currentFlowResult: FlowResult | null = null;
     private _lineageLegendVisible: boolean = true;
     /** Active lineage detail state — survives webview rebuild */
     private _lineageDetailNodeId: string | null = null;
@@ -531,34 +527,19 @@ export class WorkspacePanel {
 
             // State accessors
             getCurrentGraph: () => this._currentGraph,
-            setCurrentGraph: (graph) => { this._currentGraph = graph; },
             getCurrentView: () => this._currentView,
             setCurrentView: (view) => { this._currentView = view; },
-            getCurrentSearchFilter: () => this._currentSearchFilter,
             setCurrentSearchFilter: (filter) => { this._currentSearchFilter = filter; },
             getCurrentGraphMode: () => this._currentGraphMode,
             setCurrentGraphMode: (mode) => { this._currentGraphMode = mode; },
-            getShowHelp: () => this._showHelp,
-            setShowHelp: (show) => { this._showHelp = show; },
 
             // Lineage state accessors
             getLineageGraph: () => this._lineageGraph,
-            setLineageGraph: (graph) => { this._lineageGraph = graph; },
-            getLineageBuilder: () => this._lineageBuilder,
-            setLineageBuilder: (builder) => { this._lineageBuilder = builder; },
             getFlowAnalyzer: () => this._flowAnalyzer,
-            setFlowAnalyzer: (analyzer) => { this._flowAnalyzer = analyzer; },
             getImpactAnalyzer: () => this._impactAnalyzer,
-            setImpactAnalyzer: (analyzer) => { this._impactAnalyzer = analyzer; },
             getColumnLineageTracker: () => this._columnLineageTracker,
-            setColumnLineageTracker: (tracker) => { this._columnLineageTracker = tracker; },
-            getSelectedLineageNode: () => this._selectedLineageNode,
-            setSelectedLineageNode: (node) => { this._selectedLineageNode = node; },
             getCurrentImpactReport: () => this._currentImpactReport,
             setCurrentImpactReport: (report) => { this._currentImpactReport = report; },
-            getCurrentFlowResult: () => this._currentFlowResult,
-            setCurrentFlowResult: (result) => { this._currentFlowResult = result; },
-            getLineageLegendVisible: () => this._lineageLegendVisible,
             setLineageLegendVisible: (visible) => {
                 this._lineageLegendVisible = visible;
                 void this._extensionContext.workspaceState.update(LINEAGE_LEGEND_VISIBILITY_STATE_KEY, visible).then(
@@ -566,11 +547,8 @@ export class WorkspacePanel {
                     err => logger.warn(`[WorkspacePanel] Failed to persist lineage legend visibility: ${err instanceof Error ? err.message : String(err)}`)
                 );
             },
-            getLineageDetailNodeId: () => this._lineageDetailNodeId,
             setLineageDetailNodeId: (nodeId) => { this._lineageDetailNodeId = nodeId; },
-            getLineageDetailDirection: () => this._lineageDetailDirection,
             setLineageDetailDirection: (direction) => { this._lineageDetailDirection = direction; },
-            getLineageDetailExpandedNodes: () => this._lineageDetailExpandedNodes,
             setLineageDetailExpandedNodes: (nodes) => { this._lineageDetailExpandedNodes = nodes; },
 
             // UI generators
@@ -584,12 +562,10 @@ export class WorkspacePanel {
             setIsDarkTheme: (dark) => { this._isDarkTheme = dark; },
 
             // Rebuild state
-            getIsRebuilding: () => this._isRebuilding,
             getHasPendingIndexChanges: () => this._indexManager.getChangesSinceIndex() > 0,
 
             // Callbacks
             renderCurrentView: () => this.renderCurrentView(),
-            getWebviewHtml: (graph, filter) => this.getWebviewHtml(graph, filter),
             getThemeCss: (isDark) => getWebviewStyles(isDark, this._isHighContrast),
             buildIndexWithProgress: () => this.buildIndexWithProgress(),
             rebuildAndRenderGraph: () => this.rebuildAndRenderGraph(),
@@ -633,7 +609,6 @@ export class WorkspacePanel {
     private invalidateLineageState(): void {
         this._lineageBuildVersion += 1;
         this._lineageGraph = null;
-        this._lineageBuilder = null;
         this._flowAnalyzer = null;
         this._impactAnalyzer = null;
         this._columnLineageTracker = null;
@@ -717,7 +692,6 @@ export class WorkspacePanel {
                     return;
                 }
 
-                this._lineageBuilder = builder;
                 this._lineageGraph = graph;
                 this._flowAnalyzer = new FlowAnalyzer(graph);
                 this._impactAnalyzer = new ImpactAnalyzer(graph, this._flowAnalyzer);

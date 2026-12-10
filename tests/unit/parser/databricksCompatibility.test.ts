@@ -2,7 +2,7 @@ import { readdirSync, readFileSync } from 'fs';
 import { join } from 'path';
 import { detectDialect, parseSql, parseSqlBatch } from '../../../src/webview/sqlParser';
 import { SchemaExtractor, ReferenceExtractor } from '../../../src/workspace/extraction';
-import { getJoinColorFeature, getJoinDescriptionFeature } from '../../../src/webview/features/rendererMetadata';
+import { getJoinColorFeature } from '../../../src/webview/features/rendererMetadata';
 import type { FlowNode, SqlDialect } from '../../../src/webview/types';
 
 const dialect = 'Databricks' as SqlDialect;
@@ -196,10 +196,7 @@ describe('Databricks detection and warnings', () => {
 });
 
 describe('Databricks join metadata', () => {
-    it('describes semi, anti and lateral-view joins instead of treating them as outer joins', () => {
-        expect(getJoinDescriptionFeature('LEFT SEMI JOIN')).toContain('have a match');
-        expect(getJoinDescriptionFeature('LEFT ANTI JOIN')).toContain('no match');
-        expect(getJoinDescriptionFeature('LATERAL VIEW')).toContain('generator');
+    it('colors semi and anti joins differently from outer joins', () => {
         expect(getJoinColorFeature('LEFT SEMI JOIN')).not.toBe(getJoinColorFeature('LEFT JOIN'));
         expect(getJoinColorFeature('LEFT ANTI JOIN')).not.toBe(getJoinColorFeature('LEFT JOIN'));
     });

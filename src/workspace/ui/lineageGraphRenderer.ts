@@ -4,6 +4,7 @@ import * as dagre from 'dagre';
 import { LineageGraph, LineageNode } from '../lineage/types';
 import { FlowAnalyzer } from '../lineage/flowAnalyzer';
 import { getWorkspaceNodeIcon, truncateCodePoints } from '../../shared';
+import { escapeHtml } from '../../shared/stringUtils';
 
 /**
  * Graph node for rendering
@@ -467,14 +468,14 @@ export class LineageGraphRenderer {
 
         let svg = `
             <g class="${classes}"
-               data-node-id="${this.escapeHtml(node.id)}"
-               data-node-name="${this.escapeHtml(node.name)}"
+               data-node-id="${escapeHtml(node.id)}"
+               data-node-name="${escapeHtml(node.name)}"
                data-node-type="${node.type}"
                data-expanded="${node.expanded ? 'true' : 'false'}"
                data-column-count="${node.metadata.columnCount || node.columns?.length || 0}"
                data-upstream-count="${node.upstreamCount}"
                data-downstream-count="${node.downstreamCount}"
-               data-file-path="${this.escapeHtml(node.filePath || '')}"
+               data-file-path="${escapeHtml(node.filePath || '')}"
                data-line-number="${node.lineNumber || 0}"
                transform="translate(${node.x}, ${node.y})">
         `;
@@ -493,7 +494,7 @@ export class LineageGraphRenderer {
         // Node header
         svg += `
             <g class="node-icon-svg" transform="translate(10, 12)">${icon}</g>
-            <text class="node-name" x="38" y="22">${this.escapeHtml(this.truncateName(node.name, 18))}</text>
+            <text class="node-name" x="38" y="22">${escapeHtml(this.truncateName(node.name, 18))}</text>
             <text class="node-type" x="38" y="40">${typeLabel}${node.metadata.columnCount ? ` \u00B7 ${node.metadata.columnCount} columns` : ''}</text>
         `;
 
@@ -534,12 +535,12 @@ export class LineageGraphRenderer {
                 const dotClass = column.isPrimaryKey ? 'primary' : typeCategory;
 
                 svg += `
-                    <g class="${columnClasses}" data-column-name="${this.escapeHtml(column.name)}" data-action="selectColumn" tabindex="0" role="button" focusable="true" aria-label="${this.escapeHtml(node.name + '.' + column.name)}">
+                    <g class="${columnClasses}" data-column-name="${escapeHtml(column.name)}" data-action="selectColumn" tabindex="0" role="button" focusable="true" aria-label="${escapeHtml(node.name + '.' + column.name)}">
                         <rect x="8" y="${columnY - 16}" width="${node.width - 16}" height="20" rx="4" class="column-row-bg ${columnIndex % 2 === 0 ? 'even' : 'odd'}"/>
                         <circle cx="20" cy="${columnY - 4}" r="4" class="column-dot ${dotClass}"/>
                         <text x="20" y="${columnY}" text-anchor="middle" class="column-state">${dotChar}</text>
-                        <text x="32" y="${columnY}" class="column-name">${this.escapeHtml(column.name)}</text>
-                        ${column.dataType ? `<text x="${node.width - 10}" y="${columnY}" text-anchor="end" class="column-type">${this.escapeHtml(column.dataType)}</text>` : ''}
+                        <text x="32" y="${columnY}" class="column-name">${escapeHtml(column.name)}</text>
+                        ${column.dataType ? `<text x="${node.width - 10}" y="${columnY}" text-anchor="end" class="column-type">${escapeHtml(column.dataType)}</text>` : ''}
                     </g>
                 `;
                 columnY += this.NODE_HEIGHT_PER_COLUMN;
@@ -550,7 +551,7 @@ export class LineageGraphRenderer {
             if (hiddenColumnCount > 0) {
                 const hiddenLabel = `Showing first ${this.MAX_VISIBLE_COLUMNS} of ${node.columns.length} columns`;
                 svg += `
-                    <text x="${node.width / 2}" y="${columnY + 2}" text-anchor="middle" class="column-limit-note">${this.escapeHtml(hiddenLabel)}</text>
+                    <text x="${node.width / 2}" y="${columnY + 2}" text-anchor="middle" class="column-limit-note">${escapeHtml(hiddenLabel)}</text>
                 `;
             }
 
@@ -603,9 +604,9 @@ export class LineageGraphRenderer {
         return `
             <path class="${classes}"
                   d="${pathD}"
-                  data-edge-id="${this.escapeHtml(edge.id)}"
-                  data-source="${this.escapeHtml(edge.source)}"
-                  data-target="${this.escapeHtml(edge.target)}"
+                  data-edge-id="${escapeHtml(edge.id)}"
+                  data-source="${escapeHtml(edge.source)}"
+                  data-target="${escapeHtml(edge.target)}"
                   marker-end="url(#${isHighlighted ? 'arrowhead-highlighted' : 'arrowhead'})"/>
         `;
     }
@@ -669,18 +670,6 @@ export class LineageGraphRenderer {
     }
 
     /**
-     * Escape HTML entities
-     */
-    private escapeHtml(text: string): string {
-        return text
-            .replace(/&/g, '&amp;')
-            .replace(/</g, '&lt;')
-            .replace(/>/g, '&gt;')
-            .replace(/"/g, '&quot;')
-            .replace(/'/g, '&#039;');
-    }
-
-    /**
      * Get all table/view names for search autocomplete
      */
     getSearchableNodes(): Array<{ id: string; name: string; type: string; filePath?: string }> {
@@ -698,17 +687,5 @@ export class LineageGraphRenderer {
         }
 
         return nodes.sort((a, b) => a.name.localeCompare(b.name));
-    }
-
-    /**
-     * Search nodes by name (for autocomplete)
-     */
-    searchNodes(query: string, limit: number = 10): Array<{ id: string; name: string; type: string; filePath?: string }> {
-        const queryLower = query.toLowerCase();
-        const nodes = this.getSearchableNodes();
-
-        return nodes
-            .filter(n => n.name.toLowerCase().includes(queryLower))
-            .slice(0, limit);
     }
 }

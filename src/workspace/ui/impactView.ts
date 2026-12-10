@@ -5,6 +5,7 @@ import { ImpactReport, ImpactItem } from '../lineage/impactAnalyzer';
 import { LineageGraph, LineageNode } from '../lineage/types';
 import { ICONS } from '../../shared';
 import { splitLastQualifiedKeyComponent } from '../identifiers';
+import { escapeHtml } from '../../shared/stringUtils';
 
 /**
  * Generates HTML for impact analysis reports
@@ -71,11 +72,11 @@ export class ImpactView {
                                         ${tables.map(table => `
                                             <button type="button"
                                                     class="impact-typeahead-item"
-                                                    data-node-id="${this.escapeHtml(table.id)}"
-                                                    data-name="${this.escapeHtml(table.name)}"
+                                                    data-node-id="${escapeHtml(table.id)}"
+                                                    data-name="${escapeHtml(table.name)}"
                                                     data-type="${table.type}"
                                                     role="option">
-                                                <span class="impact-typeahead-name">${this.escapeHtml(table.name)}</span>
+                                                <span class="impact-typeahead-name">${escapeHtml(table.name)}</span>
                                                 <span class="impact-typeahead-type">${table.type}</span>
                                             </button>
                                         `).join('')}
@@ -144,27 +145,6 @@ export class ImpactView {
         `;
     }
 
-    /**
-     * Generate empty state for impact tab
-     */
-    generateEmptyState(): string {
-        return `
-            <div class="impact-empty">
-                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5">
-                    <circle cx="12" cy="12" r="10"/>
-                    <path d="M12 8v4l3 3"/>
-                </svg>
-                <h3>Impact Analysis</h3>
-                <p>Select a table or view above and choose a change type to analyze the impact of modifications.</p>
-                <p class="hint">This will show you which tables, views, and files would be affected by your changes.</p>
-                <div class="workspace-alert-actions">
-                    <button type="button" class="action-chip" data-workspace-alert-action="refresh-index">Refresh Index</button>
-                    <button type="button" class="action-chip" data-workspace-command-action="focus-impact-target">Open Quick Find</button>
-                </div>
-            </div>
-        `;
-    }
-
     private generateNoIndexedTargetsState(): string {
         return `
             <div class="impact-empty">
@@ -204,21 +184,21 @@ export class ImpactView {
                 <div class="report-target">
                     <h3>Target</h3>
                     <p><strong>${report.changeType.toUpperCase()}:</strong>
-                    ${report.target.type} "${this.escapeHtml(report.target.name)}"</p>
+                    ${report.target.type} "${escapeHtml(report.target.name)}"</p>
                     <div class="cross-link-actions">
                         <button type="button"
                                 class="cross-link-btn"
                                 data-action="cross-view-lineage"
-                                data-table="${this.escapeHtml(targetTableName)}"
-                                data-node-id="${this.escapeHtml(targetNodeId)}"
+                                data-table="${escapeHtml(targetTableName)}"
+                                data-node-id="${escapeHtml(targetNodeId)}"
                                 data-node-type="${targetType}">
                             View Lineage Graph
                         </button>
                         <button type="button"
                                 class="cross-link-btn"
                                 data-action="cross-view-detail"
-                                data-table="${this.escapeHtml(targetTableName)}"
-                                data-node-id="${this.escapeHtml(targetNodeId)}"
+                                data-table="${escapeHtml(targetTableName)}"
+                                data-node-id="${escapeHtml(targetNodeId)}"
                                 data-node-type="${targetType}">
                             View Details
                         </button>
@@ -361,11 +341,11 @@ export class ImpactView {
                         <span class="item-type">${typeLabel}</span>
                         <span class="item-severity">${severityIcon} ${item.severity}</span>
                     </div>
-                    <div class="item-name">${this.escapeHtml(item.node.name)}</div>
-                    <div class="item-reason">${this.escapeHtml(item.reason)}</div>
-                    <div class="item-location" title="${this.escapeHtml(tooltip)}">
+                    <div class="item-name">${escapeHtml(item.node.name)}</div>
+                    <div class="item-reason">${escapeHtml(item.reason)}</div>
+                    <div class="item-location" title="${escapeHtml(tooltip)}">
                         <span class="file-icon">${ICONS.document}</span>
-                        <span>${this.escapeHtml(displayFile)}</span>
+                        <span>${escapeHtml(displayFile)}</span>
                     </div>
                 </div>
             `;
@@ -436,12 +416,12 @@ export class ImpactView {
                 <div class="transitive-group severity-${group.maxSeverity}">
                     <button class="transitive-group-header" type="button" aria-expanded="false">
                         <span class="group-expand-icon">▶</span>
-                        <span class="group-table-name">${this.escapeHtml(group.tableName)}</span>
-                        <span class="group-path">${this.escapeHtml(targetName)} → ${this.escapeHtml(group.tableName)}</span>
+                        <span class="group-table-name">${escapeHtml(group.tableName)}</span>
+                        <span class="group-path">${escapeHtml(targetName)} → ${escapeHtml(group.tableName)}</span>
                         <span class="group-count">${group.items.length} column${group.items.length !== 1 ? 's' : ''}</span>
                         <span class="group-severity">${severityIcon} ${group.maxSeverity}</span>
                     </button>
-                    <div class="transitive-group-preview">${this.escapeHtml(truncatedNames)}</div>
+                    <div class="transitive-group-preview">${escapeHtml(truncatedNames)}</div>
                     <div class="transitive-group-content" style="display: none;">
                         <div class="column-list">
             `;
@@ -458,8 +438,8 @@ export class ImpactView {
 
                 html += `
                             <div class="column-item">
-                                <span class="column-name">${this.escapeHtml(displayName)}</span>
-                                ${location ? `<span class="column-location"><span class="file-icon">${ICONS.document}</span>${this.escapeHtml(location)}</span>` : ''}
+                                <span class="column-name">${escapeHtml(displayName)}</span>
+                                ${location ? `<span class="column-location"><span class="file-icon">${ICONS.document}</span>${escapeHtml(location)}</span>` : ''}
                             </div>
                 `;
             }
@@ -505,7 +485,7 @@ export class ImpactView {
         `;
 
         for (const suggestion of suggestions) {
-            html += `<li>${this.escapeHtml(suggestion)}</li>`;
+            html += `<li>${escapeHtml(suggestion)}</li>`;
         }
 
         html += `
@@ -520,15 +500,4 @@ export class ImpactView {
         return path.basename(filePath);
     }
 
-    /**
-     * Escape HTML entities
-     */
-    private escapeHtml(text: string): string {
-        return text
-            .replace(/&/g, '&amp;')
-            .replace(/</g, '&lt;')
-            .replace(/>/g, '&gt;')
-            .replace(/"/g, '&quot;')
-            .replace(/'/g, '&#039;');
-    }
 }

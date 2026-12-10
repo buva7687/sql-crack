@@ -55,7 +55,6 @@ describe('webview source coverage gaps', () => {
         expect(source).toContain('export function showColumnLineagePanelFeature');
         expect(source).toContain('export function showLineagePathFeature');
         expect(source).toContain('export function highlightLineageNodesFeature');
-        expect(source).toContain('export function highlightColumnSourcesFeature');
         expect(source).toContain('escapeHtml(flow.outputColumn)');
         expect(source).toContain('escapeHtml(firstStep.nodeName)');
         expect(source).toContain('escapeHtml(firstStep.columnName)');
@@ -64,8 +63,6 @@ describe('webview source coverage gaps', () => {
         expect(source).toContain("if (e.key !== 'Escape')");
         expect(source).toContain("item.setAttribute('data-column-name', flow.outputColumn.toLowerCase());");
         expect(source).toContain("const items = columnList.querySelectorAll('[data-flow-id]');");
-        expect(source).toContain('state.highlightedColumnSources = lineage.sources.map((source) => source.nodeId).filter(Boolean);');
-        expect(source).toContain('highlightPathToSelect(mainGroup, currentNodes, currentEdges, state.highlightedColumnSources, edgeColors.columnLineage);');
         expect(source).toContain("querySelectorAll<SVGGElement>('.node')");
         expect(source).toContain("querySelectorAll<SVGPathElement>('.edge')");
         expect(source).toContain("node.getAttribute('data-id')");

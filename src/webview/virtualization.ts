@@ -62,13 +62,6 @@ export function setVirtualizationConfig(newConfig: Partial<VirtualizationConfig>
 }
 
 /**
- * Get current virtualization configuration
- */
-export function getVirtualizationConfig(): VirtualizationConfig {
-    return { ...config };
-}
-
-/**
  * Calculate viewport bounds in graph coordinates
  *
  * @param containerWidth - Width of the SVG container in pixels
@@ -247,39 +240,6 @@ export function getVisibleElements(
 }
 
 /**
- * Create a debounced function that delays execution
- *
- * @param fn - Function to debounce
- * @param delay - Delay in milliseconds
- * @returns Debounced function with cancel method
- */
-export function debounce<T extends (...args: unknown[]) => void>(
-    fn: T,
-    delay: number
-): T & { cancel: () => void } {
-    let timeoutId: ReturnType<typeof setTimeout> | null = null;
-
-    const debounced = ((...args: unknown[]) => {
-        if (timeoutId) {
-            clearTimeout(timeoutId);
-        }
-        timeoutId = setTimeout(() => {
-            fn(...args);
-            timeoutId = null;
-        }, delay);
-    }) as T & { cancel: () => void };
-
-    debounced.cancel = () => {
-        if (timeoutId) {
-            clearTimeout(timeoutId);
-            timeoutId = null;
-        }
-    };
-
-    return debounced;
-}
-
-/**
  * Create a throttled function that executes at most once per interval
  *
  * @param fn - Function to throttle
@@ -308,29 +268,6 @@ export function throttle<T extends (...args: unknown[]) => void>(
             }, interval - timeSinceLastExec);
         }
     }) as T;
-}
-
-/**
- * Calculate graph bounds from nodes
- */
-export function calculateGraphBounds(nodes: FlowNode[]): ViewportBounds {
-    if (nodes.length === 0) {
-        return { minX: 0, maxX: 400, minY: 0, maxY: 300 };
-    }
-
-    let minX = Infinity;
-    let maxX = -Infinity;
-    let minY = Infinity;
-    let maxY = -Infinity;
-
-    for (const node of nodes) {
-        minX = Math.min(minX, node.x);
-        maxX = Math.max(maxX, node.x + (node.width || 180));
-        minY = Math.min(minY, node.y);
-        maxY = Math.max(maxY, node.y + (node.height || 60));
-    }
-
-    return { minX, maxX, minY, maxY };
 }
 
 /**

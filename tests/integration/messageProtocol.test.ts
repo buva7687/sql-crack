@@ -69,10 +69,8 @@ describe('Message Protocol Contracts', () => {
         });
 
         it('WebviewMessage covers lineage analysis commands', () => {
-            expect(source).toContain("command: 'getLineage'");
             expect(source).toContain("command: 'analyzeImpact'");
             expect(source).toContain("command: 'exploreTable'");
-            expect(source).toContain("command: 'getColumnLineage'");
             expect(source).toContain("command: 'getUpstream'");
             expect(source).toContain("command: 'getDownstream'");
         });
@@ -105,7 +103,7 @@ describe('Message Protocol Contracts', () => {
                 'switchView', 'refresh', 'switchGraphMode',
                 'search', 'clearSearch', 'export',
                 'openFile', 'openFileAtLine', 'showFileTables',
-                'getLineage', 'analyzeImpact', 'exploreTable',
+                'analyzeImpact', 'exploreTable',
                 'getUpstream', 'getDownstream',
             ];
             for (const cmd of criticalCommands) {
@@ -119,7 +117,7 @@ describe('Message Protocol Contracts', () => {
 
         it('MessageHandlerContext interface defines required state accessors', () => {
             const requiredAccessors = [
-                'getCurrentGraph', 'setCurrentGraph',
+                'getCurrentGraph',
                 'getCurrentView', 'setCurrentView',
                 'getCurrentGraphMode', 'setCurrentGraphMode',
             ];
@@ -183,7 +181,6 @@ function createMockContext(overrides: Partial<MessageHandlerContext> = {}): Mess
         currentView: 'graph' as 'graph' | 'lineage' | 'impact' | 'issues',
         currentGraphMode: 'tables' as 'files' | 'tables',
         searchFilter: { query: '', nodeTypes: undefined as undefined, useRegex: false, caseSensitive: false },
-        showHelp: false,
         isDarkTheme: true,
         lineageLegendVisible: true,
         lineageDetailNodeId: null as string | null,
@@ -200,39 +197,21 @@ function createMockContext(overrides: Partial<MessageHandlerContext> = {}): Mess
         } as any,
 
         getCurrentGraph: jest.fn().mockReturnValue(null),
-        setCurrentGraph: jest.fn(),
         getCurrentView: jest.fn(() => state.currentView),
         setCurrentView: jest.fn((v: any) => { state.currentView = v; }),
-        getCurrentSearchFilter: jest.fn(() => state.searchFilter),
         setCurrentSearchFilter: jest.fn((f: any) => { state.searchFilter = f; }),
         getCurrentGraphMode: jest.fn(() => state.currentGraphMode),
         setCurrentGraphMode: jest.fn((m: any) => { state.currentGraphMode = m; }),
-        getShowHelp: jest.fn(() => state.showHelp),
-        setShowHelp: jest.fn((v: boolean) => { state.showHelp = v; }),
 
         getLineageGraph: jest.fn().mockReturnValue(null),
-        setLineageGraph: jest.fn(),
-        getLineageBuilder: jest.fn().mockReturnValue(null),
-        setLineageBuilder: jest.fn(),
         getFlowAnalyzer: jest.fn().mockReturnValue(null),
-        setFlowAnalyzer: jest.fn(),
         getImpactAnalyzer: jest.fn().mockReturnValue(null),
-        setImpactAnalyzer: jest.fn(),
         getColumnLineageTracker: jest.fn().mockReturnValue(null),
-        setColumnLineageTracker: jest.fn(),
-        getSelectedLineageNode: jest.fn().mockReturnValue(null),
-        setSelectedLineageNode: jest.fn(),
         getCurrentImpactReport: jest.fn().mockReturnValue(null),
         setCurrentImpactReport: jest.fn(),
-        getCurrentFlowResult: jest.fn().mockReturnValue(null),
-        setCurrentFlowResult: jest.fn(),
-        getLineageLegendVisible: jest.fn(() => state.lineageLegendVisible),
         setLineageLegendVisible: jest.fn((v: boolean) => { state.lineageLegendVisible = v; }),
-        getLineageDetailNodeId: jest.fn(() => state.lineageDetailNodeId),
         setLineageDetailNodeId: jest.fn((v: string | null) => { state.lineageDetailNodeId = v; }),
-        getLineageDetailDirection: jest.fn(() => state.lineageDetailDirection),
         setLineageDetailDirection: jest.fn((v: any) => { state.lineageDetailDirection = v; }),
-        getLineageDetailExpandedNodes: jest.fn(() => state.lineageDetailExpandedNodes),
         setLineageDetailExpandedNodes: jest.fn((v: string[]) => { state.lineageDetailExpandedNodes = v; }),
 
         getTableExplorer: jest.fn().mockReturnValue({}),
@@ -243,11 +222,9 @@ function createMockContext(overrides: Partial<MessageHandlerContext> = {}): Mess
         getIsDarkTheme: jest.fn(() => state.isDarkTheme),
         setIsDarkTheme: jest.fn((v: boolean) => { state.isDarkTheme = v; }),
 
-        getIsRebuilding: jest.fn().mockReturnValue(false),
         getHasPendingIndexChanges: jest.fn().mockReturnValue(false),
 
         renderCurrentView: jest.fn(),
-        getWebviewHtml: jest.fn().mockReturnValue('<html></html>'),
         getThemeCss: jest.fn().mockReturnValue('body { color: #fff; }'),
         buildIndexWithProgress: jest.fn().mockResolvedValue(undefined),
         rebuildAndRenderGraph: jest.fn().mockResolvedValue(undefined),
@@ -318,7 +295,7 @@ describe('MessageHandler runtime dispatch', () => {
         const filter = { query: 'users', nodeTypes: undefined, useRegex: false, caseSensitive: false };
         await handler.handleMessage({ command: 'search', filter } as any);
         expect(ctx.setCurrentSearchFilter).toHaveBeenCalledWith(filter);
-        expect(ctx.getWebviewHtml).not.toHaveBeenCalled();
+        expect(ctx.renderCurrentView).not.toHaveBeenCalled();
     });
 
     it('clearSearch resets filter without re-rendering the workspace webview', async () => {
@@ -328,13 +305,7 @@ describe('MessageHandler runtime dispatch', () => {
         expect(ctx.setCurrentSearchFilter).toHaveBeenCalledWith(
             expect.objectContaining({ query: '' })
         );
-        expect(ctx.getWebviewHtml).not.toHaveBeenCalled();
-    });
-
-    it('toggleHelp flips help state and re-renders', async () => {
-        await handler.handleMessage({ command: 'toggleHelp' } as any);
-        expect(ctx.setShowHelp).toHaveBeenCalledWith(true); // was false
-        expect(ctx.renderCurrentView).toHaveBeenCalled();
+        expect(ctx.renderCurrentView).not.toHaveBeenCalled();
     });
 
     it('toggleTheme flips theme and sends themeChanged message', async () => {
@@ -402,7 +373,7 @@ describe('MessageHandler runtime dispatch', () => {
             command: 'showInGraphResult',
             data: { query: 'orders' }
         });
-        expect(ctx.getWebviewHtml).not.toHaveBeenCalled();
+        expect(ctx.renderCurrentView).not.toHaveBeenCalled();
     });
 
     it('showInGraph re-renders when invoked from the issues page', async () => {
@@ -415,7 +386,7 @@ describe('MessageHandler runtime dispatch', () => {
         expect(ctx.renderCurrentView).toHaveBeenCalled();
     });
 
-    it('getLineage attaches the originating request id to lineageResult', async () => {
+    it('getUpstream attaches the originating request id to upstreamResult', async () => {
         const flowResult = {
             nodes: [{ id: 'table:orders', name: 'orders', type: 'table', filePath: '/repo/orders.sql', lineNumber: 4 }],
             edges: [],
@@ -427,7 +398,7 @@ describe('MessageHandler runtime dispatch', () => {
             getDownstream: jest.fn(() => flowResult),
         });
         (ctx.getLineageGraph as jest.Mock).mockReturnValue({
-            nodes: new Map(),
+            nodes: new Map([['table:orders', { id: 'table:orders', name: 'orders', type: 'table' }]]),
             edges: [],
             columnEdges: [],
             getUpstream: jest.fn(),
@@ -436,18 +407,17 @@ describe('MessageHandler runtime dispatch', () => {
         });
 
         await handler.handleMessage({
-            command: 'getLineage',
+            command: 'getUpstream',
             nodeId: 'table:orders',
-            direction: 'upstream',
             requestId: 17,
         } as any);
 
         expect(ctx.panel.webview.postMessage).toHaveBeenCalledWith(expect.objectContaining({
-            command: 'lineageResult',
+            command: 'upstreamResult',
             data: expect.objectContaining({
                 requestId: 17,
                 nodeId: 'table:orders',
-                direction: 'upstream',
+                nodes: [expect.objectContaining({ id: 'table:orders', filePath: '/repo/orders.sql', lineNumber: 4 })],
             }),
         }));
     });
@@ -473,13 +443,13 @@ describe('Message metadata utilities', () => {
     });
 
     it('attachWorkspaceRequestId adds requestId to message data', () => {
-        const msg = { command: 'lineageResult' as const, data: { nodes: [] } };
+        const msg = { command: 'upstreamResult' as const, data: { nodes: [] } };
         const result = attachWorkspaceRequestId(msg as any, 99);
         expect(result.data.requestId).toBe(99);
     });
 
     it('attachWorkspaceRequestId returns original message when requestId is undefined', () => {
-        const msg = { command: 'lineageResult' as const, data: {} };
+        const msg = { command: 'upstreamResult' as const, data: {} };
         const result = attachWorkspaceRequestId(msg as any, undefined);
         expect(result).toBe(msg);
     });

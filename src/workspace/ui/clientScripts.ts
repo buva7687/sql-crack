@@ -442,10 +442,3 @@ export function getIssuesScript(nonce: string): string {
         }
     </script>`;
 }
-
-/**
- * Generate minimal script for simple state pages (loading, error, manual index)
- */
-export function getMinimalScript(nonce: string): string {
-    return `<script nonce="${nonce}">const vscode = acquireVsCodeApi();</script>`;
-}

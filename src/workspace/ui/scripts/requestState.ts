@@ -6,10 +6,8 @@ export function getWorkspaceRequestStateScriptFragment(): string {
         const workspaceRequestScopes = {
             switchToLineageView: 'view-content',
             switchToImpactView: ['impact-form', 'impact-result'],
-            getLineage: 'view-content',
             analyzeImpact: 'impact-result',
             exploreTable: 'view-content',
-            getColumnLineage: 'column-lineage',
             getUpstream: 'view-content',
             getDownstream: 'view-content',
             getLineageGraph: 'view-content',
@@ -17,7 +15,6 @@ export function getWorkspaceRequestStateScriptFragment(): string {
         };
         const workspaceResponseScopes = {
             lineageOverviewResult: 'view-content',
-            lineageResult: 'view-content',
             impactFormResult: 'impact-form',
             impactResult: 'impact-result',
             tableDetailResult: 'view-content',

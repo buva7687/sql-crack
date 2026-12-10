@@ -2,16 +2,9 @@
 // Extracted from renderer.ts for modularity
 
 import { FlowEdge, FlowNode, LayoutType } from '../types';
-import { EDGE_COLORS, EDGE_DASH_PATTERNS, CONDITION_COLORS, getEdgeDashPattern } from '../constants/colors';
-import { EDGE_THEME, MONO_FONT_STACK } from '../../shared/themeTokens';
-import { Z_INDEX } from '../../shared/zIndex';
-import { escapeHtml } from '../../shared/stringUtils';
-import { ICONS } from '../../shared/icons';
-import { showSqlClausePanelContent } from '../panels/sqlPanels';
-import {
-    calculateEdgePath as calculateEdgePathPure,
-    contrastTextForBadge,
-} from './computations';
+import { EDGE_COLORS, EDGE_DASH_PATTERNS, getEdgeDashPattern } from '../constants/colors';
+import { EDGE_THEME } from '../../shared/themeTokens';
+import { calculateEdgePath as calculateEdgePathPure } from './computations';
 
 // ============================================================
 // Edge Path Calculation  (delegates to pure computations module)
@@ -170,79 +163,4 @@ export function highlightConnectedEdges(
 
         applyDefaultState(edge);
     });
-}
-
-// ============================================================
-// SQL Clause Panel
-// ============================================================
-
-function getClauseTypeColor(clauseType: string): string {
-    return CONDITION_COLORS[clauseType] || CONDITION_COLORS.default;
-}
-
-/**
- * Show a panel with SQL clause details for a clicked edge.
- */
-export function showSqlClausePanel(edge: FlowEdge, containerElement: HTMLElement | null, isDarkTheme = true): void {
-    showSqlClausePanelContent({
-        edge,
-        containerElement,
-        isDarkTheme,
-        zIndex: Z_INDEX.dropdown,
-        pinIcon: ICONS.pin,
-        escapeHtml,
-        getClauseTypeColor,
-        monoFontStack: MONO_FONT_STACK,
-    });
-}
-
-// ============================================================
-// Transformation Badges (for column lineage)
-// ============================================================
-
-/**
- * Create a transformation badge SVG group.
- */
-export function createTransformationBadge(
-    x: number,
-    y: number,
-    label: string,
-    color: string,
-    _icon: string
-): SVGGElement {
-    const g = document.createElementNS('http://www.w3.org/2000/svg', 'g');
-    g.setAttribute('class', 'lineage-badge');
-
-    const textWidth = label.length * 6.5 + 12;
-    const height = 18;
-
-    const rect = document.createElementNS('http://www.w3.org/2000/svg', 'rect');
-    rect.setAttribute('x', String(x - textWidth / 2));
-    rect.setAttribute('y', String(y - height / 2));
-    rect.setAttribute('width', String(textWidth));
-    rect.setAttribute('height', String(height));
-    rect.setAttribute('rx', '4');
-    rect.setAttribute('fill', color);
-    g.appendChild(rect);
-
-    const text = document.createElementNS('http://www.w3.org/2000/svg', 'text');
-    text.setAttribute('x', String(x));
-    text.setAttribute('y', String(y + 5));
-    text.setAttribute('text-anchor', 'middle');
-    text.setAttribute('fill', contrastTextForBadge(color));
-    text.setAttribute('font-size', '9');
-    text.setAttribute('font-weight', '700');
-    text.setAttribute('font-family', '-apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif');
-    text.textContent = label;
-    g.appendChild(text);
-
-    return g;
-}
-
-/**
- * Clear all lineage badges from the SVG.
- */
-export function clearLineageBadges(mainGroup: SVGGElement | null): void {
-    const badges = mainGroup?.querySelectorAll('.lineage-badge');
-    badges?.forEach(badge => badge.remove());
 }

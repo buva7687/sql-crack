@@ -1,6 +1,5 @@
 import {
     getJoinColorFeature,
-    getJoinDescriptionFeature,
     getJoinVennDiagramFeature,
     getKeyboardShortcutsFeature,
 } from '../../../src/webview/features/rendererMetadata';
@@ -30,18 +29,12 @@ describe('rendererMetadata feature', () => {
         expect(fallbackDiagram).toContain('fill="#6366f1"');
     });
 
-    it('maps join colors and descriptions by join family', () => {
+    it('maps join colors by join family', () => {
         expect(getJoinColorFeature('LEFT JOIN')).toBe('#3b82f6');
         expect(getJoinColorFeature('RIGHT OUTER JOIN')).toBe('#f59e0b');
         expect(getJoinColorFeature('FULL JOIN')).toBe('#8b5cf6');
         expect(getJoinColorFeature('CROSS JOIN')).toBe('#ef4444');
         expect(getJoinColorFeature('INNER JOIN')).toBe('#22c55e');
         expect(getJoinColorFeature('CUSTOM JOIN')).toBe('#6366f1');
-
-        expect(getJoinDescriptionFeature('LEFT JOIN')).toContain('left table');
-        expect(getJoinDescriptionFeature('RIGHT JOIN')).toContain('right table');
-        expect(getJoinDescriptionFeature('FULL OUTER JOIN')).toContain('both tables');
-        expect(getJoinDescriptionFeature('CROSS JOIN')).toContain('Cartesian product');
-        expect(getJoinDescriptionFeature('CUSTOM JOIN')).toBe('Combines rows from two tables');
     });
 });

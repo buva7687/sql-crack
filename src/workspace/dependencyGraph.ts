@@ -13,35 +13,16 @@ import {
     TableReference,
     SchemaDefinition
 } from './types';
-import { getDisplayName, getQualifiedKey, normalizeIdentifier, parseQualifiedKey } from './identifiers';
+import {
+    getDefinitionKey,
+    getDefinitionNameKey,
+    getDisplayName,
+    getReferenceKey,
+    getReferenceNameKey,
+    parseQualifiedKey,
+} from './identifiers';
 
 type DefinitionNameIndex = Map<string, SchemaDefinition[]>;
-
-function getDefinitionKey(definition: SchemaDefinition): string {
-    return getQualifiedKey(definition.name, definition.schema, definition);
-}
-
-function getReferenceKey(reference: TableReference): string {
-    return getQualifiedKey(reference.tableName, reference.schema, reference);
-}
-
-function getDefinitionNameKey(definition: SchemaDefinition | undefined): string | undefined {
-    return normalizeIdentifier(
-        definition?.name,
-        definition?.nameQuoted,
-        definition?.identifierCaseFolding,
-        definition?.quotedIdentifiersCaseSensitive
-    );
-}
-
-function getReferenceNameKey(reference: TableReference | undefined): string | undefined {
-    return normalizeIdentifier(
-        reference?.tableName,
-        reference?.nameQuoted,
-        reference?.identifierCaseFolding,
-        reference?.quotedIdentifiersCaseSensitive
-    );
-}
 
 function getDefinitionDisplayName(definition: SchemaDefinition): string {
     return getDisplayName(definition.name, definition.schema, definition.catalog);

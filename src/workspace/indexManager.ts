@@ -19,7 +19,15 @@ import { DEFAULT_WORKSPACE_SQL_FILE_SIZE, WorkspaceScanner } from './scanner';
 import { DiskIndexCache } from './diskIndexCache';
 import { normalizeFileExtensions } from '../shared/fileExtensions';
 import { normalizeAdvancedLimit } from '../shared/limits';
-import { getQualifiedKey, IdentifierQualification, normalizeIdentifier } from './identifiers';
+import {
+    getDefinitionKey,
+    getDefinitionNameKey,
+    getQualifiedKey,
+    getReferenceKey,
+    getReferenceNameKey,
+    IdentifierQualification,
+    normalizeIdentifier,
+} from './identifiers';
 import { logger } from '../logger';
 
 const INDEX_VERSION = 18; // Rebuild T-SQL declaration and procedure dependencies
@@ -31,32 +39,6 @@ let workspaceIndexPersistQueue: Promise<void> = Promise.resolve();
 
 function isFileNotFoundCode(code: string | undefined): boolean {
     return code === 'FileNotFound' || code === 'ENOENT';
-}
-
-function getDefinitionKey(definition: SchemaDefinition): string {
-    return getQualifiedKey(definition.name, definition.schema, definition);
-}
-
-function getReferenceKey(reference: TableReference): string {
-    return getQualifiedKey(reference.tableName, reference.schema, reference);
-}
-
-function getDefinitionNameKey(definition: SchemaDefinition | undefined): string | undefined {
-    return normalizeIdentifier(
-        definition?.name,
-        definition?.nameQuoted,
-        definition?.identifierCaseFolding,
-        definition?.quotedIdentifiersCaseSensitive
-    );
-}
-
-function getReferenceNameKey(reference: TableReference | undefined): string | undefined {
-    return normalizeIdentifier(
-        reference?.tableName,
-        reference?.nameQuoted,
-        reference?.identifierCaseFolding,
-        reference?.quotedIdentifiersCaseSensitive
-    );
 }
 
 /**
@@ -1113,14 +1095,6 @@ export class IndexManager {
     /**
      * Load cached index from workspace state
      */
-    /**
-     * The classification of the most recent {@link loadCachedIndex} attempt.
-     * Exposed via {@link initialize} so callers can react to each case.
-     */
-    getLastCacheState(): WorkspaceCacheState {
-        return this._lastCacheState;
-    }
-
     private async loadCachedIndex(currentFiles: vscode.Uri[]): Promise<WorkspaceIndex | null> {
         // Check advanced settings
         const config = vscode.workspace.getConfiguration('sqlCrack.advanced');

@@ -43,7 +43,9 @@ describe('export helpers', () => {
         expect(exportFeatureSource).toContain('prepareSvgForExport(svgElement, context.calculateBounds, context.virtualization)');
         // Restoring virtualization rebuilds its indicator inside the callback.
         // The caller must not then replace that live reference with the old one.
-        const toggle = renderer.slice(renderer.indexOf('export function setVirtualizationEnabled('), renderer.indexOf('export function isVirtualizationEnabled('));
+        const toggleStart = renderer.indexOf('export function setVirtualizationEnabled(');
+        expect(toggleStart).toBeGreaterThan(-1);
+        const toggle = renderer.slice(toggleStart, renderer.indexOf('\n}\n', toggleStart));
         expect(toggle).toMatch(/if \(!enabled\)\s*\{\s*offscreenIndicator = nextIndicator;/);
     });
 

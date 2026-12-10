@@ -43,7 +43,6 @@ describe('review 3 phase 3 polish guards', () => {
             'src/webview/ui/resizablePanel.ts',
             'src/webview/ui/compareView.ts',
             'src/webview/ui/firstRunOverlay.ts',
-            'src/webview/rendering/edgeRenderer.ts',
             'src/webview/renderer.ts',
         ];
 

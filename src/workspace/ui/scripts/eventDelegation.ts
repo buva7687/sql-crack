@@ -86,16 +86,6 @@ export function getEventDelegationScriptFragment(): string {
                         // Send nodeId if available (for views/CTEs), fallback to tableName for backward compat
                         postWorkspaceMessage({ command: 'exploreTable', tableName: tableName, nodeId: nodeId });
                         break;
-                    case 'show-upstream':
-                        if (lineageTitle) lineageTitle.textContent = 'Upstream of ' + tableName;
-                        lineageContent.innerHTML = '<div class="loading-container"><div class="loading-spinner"></div><div class="loading-text">Loading...</div></div>';
-                        postWorkspaceMessage({ command: 'getUpstream', nodeId: nodeId || ('table:' + tableName.toLowerCase()), depth: lineageDepth });
-                        break;
-                    case 'show-downstream':
-                        if (lineageTitle) lineageTitle.textContent = 'Downstream of ' + tableName;
-                        lineageContent.innerHTML = '<div class="loading-container"><div class="loading-spinner"></div><div class="loading-text">Loading...</div></div>';
-                        postWorkspaceMessage({ command: 'getDownstream', nodeId: nodeId || ('table:' + tableName.toLowerCase()), depth: lineageDepth });
-                        break;
                 }
             });
 

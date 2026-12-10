@@ -35,7 +35,6 @@ function createState(overrides: Partial<ViewState> = {}): ViewState {
         currentSearchIndex: -1,
         focusModeEnabled: false,
         legendVisible: true,
-        highlightedColumnSources: [],
         isFullscreen: false,
         isDarkTheme: true,
         isHighContrast: false,

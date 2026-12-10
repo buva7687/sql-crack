@@ -2,27 +2,18 @@
 
 export type {
     SqlFlowWebviewMessage,
-    SqlFlowHostMessage,
-    PinnedVisualizationInfo,
+    SqlFlowHostMessage
 } from './sqlFlowMessages';
-
-export type {
-    ViewLocation,
-    SqlFlowRuntimeConfig,
-} from './sqlFlowRuntimeConfig';
 
 export type {
     WorkspaceWebviewMessage,
     WorkspaceHostMessage,
-    LineageNodeResult,
     ImpactEntry,
     ImpactReportResult,
-    WorkspaceUxMetricMetadata,
-    WorkspaceUxMetricValue,
+    WorkspaceUxMetricMetadata
 } from './workspaceMessages';
 
 export type {
     WorkspaceRequestId,
-    WorkspaceRecoveryReason,
-    WorkspaceErrorPayload,
+    WorkspaceRecoveryReason
 } from './workspaceViewState';

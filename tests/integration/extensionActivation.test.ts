@@ -177,7 +177,6 @@ describe('Extension Activation Wiring', () => {
 
             expect(source).toContain("command: 'switchView'");
             expect(source).toContain("command: 'refresh'");
-            expect(source).toContain("command: 'getLineage'");
             expect(source).toContain("command: 'analyzeImpact'");
             expect(source).toContain("command: 'export'");
             expect(source).toContain("command: 'openFile'");

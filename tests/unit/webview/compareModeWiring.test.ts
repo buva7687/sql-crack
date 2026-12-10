@@ -36,6 +36,5 @@ describe('compare mode wiring', () => {
     it('re-exports compare view helpers from UI barrel', () => {
         expect(uiIndexSource).toContain('showCompareView');
         expect(uiIndexSource).toContain('hideCompareView');
-        expect(uiIndexSource).toContain('computeCompareDiff');
     });
 });

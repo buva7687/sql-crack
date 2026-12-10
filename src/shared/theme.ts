@@ -2,7 +2,7 @@
 // Single source of truth for all color definitions across the extension
 // Used by both webview (browser) and extension (Node.js) code
 
-import { UI_SURFACE, WORKSPACE_ACCENT_COLORS } from './themeTokens';
+import { WORKSPACE_ACCENT_COLORS } from './themeTokens';
 
 // ============================================================
 // Reference Type Colors - Used in dependency graphs
@@ -67,33 +67,6 @@ export const COLORBLIND_WORKSPACE_NODE_COLORS: Record<Exclude<ColorblindMode, 'o
         view: '#C23B75',
         external: '#6B7280',
         default: '#6B7280',
-    },
-} as const;
-
-// ============================================================
-// UI Colors - Common interface colors
-// ============================================================
-
-export const UI_THEME = {
-    // Dark theme
-    dark: {
-        background: UI_SURFACE.dark.background,
-        backgroundSecondary: UI_SURFACE.dark.backgroundSecondary,
-        backgroundPanel: UI_SURFACE.dark.backgroundPanel,
-        text: UI_SURFACE.dark.text,
-        textMuted: UI_SURFACE.dark.textMuted,
-        textDim: '#64748b',
-        border: UI_SURFACE.dark.border,
-    },
-    // Light theme
-    light: {
-        background: UI_SURFACE.light.background,
-        backgroundSecondary: UI_SURFACE.light.backgroundSecondary,
-        backgroundPanel: UI_SURFACE.light.backgroundPanel,
-        text: UI_SURFACE.light.text,
-        textMuted: UI_SURFACE.light.textMuted,
-        textDim: '#94a3b8',
-        border: UI_SURFACE.light.border,
     },
 } as const;
 

@@ -78,7 +78,6 @@ export function getLineageGraphScriptFragment(): string {
             const zoomInBtn = document.getElementById('lineage-zoom-in');
             const zoomOutBtn = document.getElementById('lineage-zoom-out');
             const zoomFitBtn = document.getElementById('lineage-zoom-fit');
-            const zoomResetBtn = document.getElementById('lineage-zoom-reset');
             const zoomLevel = document.getElementById('lineage-zoom-level');
 
             lineageScale = 1;

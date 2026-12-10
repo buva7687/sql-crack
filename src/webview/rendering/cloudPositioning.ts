@@ -9,11 +9,7 @@ import {
 import {
     calculateStackedCloudOffsets,
     type CloudOffsetInfo,
-    type CalculateStackedCloudOffsetsOptions,
 } from './computations';
-
-// Re-export from computations for backwards compatibility
-export { calculateStackedCloudOffsets, type CloudOffsetInfo, type CalculateStackedCloudOffsetsOptions };
 
 export interface CloudRenderElements {
     group: SVGGElement;

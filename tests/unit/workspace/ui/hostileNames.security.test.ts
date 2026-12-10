@@ -73,8 +73,6 @@ function renderViews(payload: string): Record<string, string> {
         lineageMissingNode: lineage.generateLineageGraphView(graph, payload, { displayLabel: payload }),
         lineagePath: lineage.generateLineageView(path as any, { showColumns: true }),
         columnLineage: lineage.generateColumnLineageView({ upstream: [path as any], downstream: [path as any] }),
-        flowDiagram: lineage.generateFlowDiagram(flow),
-        tableList: explorer.generateTableList(graph),
         tableView: explorer.generateTableView({
             table: center, upstream: flow, downstream, graph,
             columns: [{ name: payload, dataType: payload, nullable: false, primaryKey: true }],
@@ -112,7 +110,7 @@ describe('workspace views render hostile names as text', () => {
         const views = renderViews('zz_marker_zz');
         const missing = Object.entries(views).filter(([, html]) => !html.includes('zz_marker_zz')).map(([view]) => view);
         expect(missing).toEqual([]);
-        expect(Object.keys(views)).toHaveLength(13);
+        expect(Object.keys(views)).toHaveLength(11);
     });
 
     it('detects break-outs from text, quoted attributes and unquoted attributes', () => {

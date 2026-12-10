@@ -13,12 +13,13 @@ import {
     renderEdge,
     RenderEdgeOptions,
     highlightConnectedEdges,
-    createTransformationBadge,
-    clearLineageBadges,
-    showSqlClausePanel,
 } from '../../../../src/webview/rendering/edgeRenderer';
-import { setHighContrastMode, UI_COLORS } from '../../../../src/webview/constants';
+import { showSqlClausePanelContent } from '../../../../src/webview/panels/sqlPanels';
+import { CONDITION_COLORS, setHighContrastMode, UI_COLORS } from '../../../../src/webview/constants';
 import { MONO_FONT_STACK } from '../../../../src/shared/themeTokens';
+import { Z_INDEX } from '../../../../src/shared/zIndex';
+import { ICONS } from '../../../../src/shared/icons';
+import { escapeHtml } from '../../../../src/shared/stringUtils';
 import type { FlowEdge, FlowNode } from '../../../../src/webview/types';
 
 // ============================================================
@@ -71,6 +72,19 @@ function defaultOptions(overrides: Partial<RenderEdgeOptions> = {}): RenderEdgeO
 // Tests
 // ============================================================
 
+function showClausePanel(edge: FlowEdge, containerElement: HTMLElement, isDarkTheme: boolean): void {
+    showSqlClausePanelContent({
+        edge,
+        containerElement,
+        isDarkTheme,
+        zIndex: Z_INDEX.dropdown,
+        pinIcon: ICONS.pin,
+        escapeHtml,
+        getClauseTypeColor: clauseType => CONDITION_COLORS[clauseType] || CONDITION_COLORS.default,
+        monoFontStack: MONO_FONT_STACK,
+    });
+}
+
 describe('edgeRenderer', () => {
     beforeEach(() => installFakeDocument());
     afterEach(() => {
@@ -82,13 +96,13 @@ describe('edgeRenderer', () => {
         setHighContrastMode(true);
         const container = createFakeElement('div');
         const edge = makeEdge({ sqlClause: 'WHERE total > 100', startLine: 3 });
-        showSqlClausePanel(edge, container as unknown as HTMLElement, false);
+        showClausePanel(edge, container as unknown as HTMLElement, false);
         const panel = container.children[0];
         expect(panel.style.cssText).toContain(`font-family: ${MONO_FONT_STACK};`);
         expect(panel.style.cssText).toContain(`background: ${UI_COLORS.backgroundPanelLightSolid}`);
         expect(panel.innerHTML).toContain(`color: ${UI_COLORS.textLightMuted}`);
         expect(panel.innerHTML).not.toContain(`color: ${UI_COLORS.textMuted}`);
-        showSqlClausePanel(edge, container as unknown as HTMLElement, true);
+        showClausePanel(edge, container as unknown as HTMLElement, true);
         expect(container.children).toHaveLength(1);
         expect(panel.style.cssText).toContain(`background: ${UI_COLORS.backgroundPanelSolid}`);
         expect(panel.innerHTML).toContain(`color: ${UI_COLORS.textMuted}`);
@@ -219,70 +233,6 @@ describe('edgeRenderer', () => {
             const darkStroke = (groupDark as unknown as FakeElement).children[0].attrs.get('stroke');
             const lightStroke = (groupLight as unknown as FakeElement).children[0].attrs.get('stroke');
             expect(darkStroke).not.toEqual(lightStroke);
-        });
-    });
-
-    describe('createTransformationBadge', () => {
-        it('creates a group with rect and text', () => {
-            const badge = createTransformationBadge(100, 50, 'SUM', '#6366f1', '∑');
-            const fg = badge as unknown as FakeElement;
-
-            expect(fg.tagName).toBe('g');
-            expect(fg.attrs.get('class')).toBe('lineage-badge');
-            expect(fg.children.length).toBe(2);
-
-            const rect = fg.children[0];
-            expect(rect.tagName).toBe('rect');
-            expect(rect.attrs.get('fill')).toBe('#6366f1');
-
-            const text = fg.children[1];
-            expect(text.tagName).toBe('text');
-            expect(text.textContent).toBe('SUM');
-        });
-
-        it('centers badge rect around x position', () => {
-            const badge = createTransformationBadge(200, 100, 'AVG', '#ec4899', '');
-            const rect = (badge as unknown as FakeElement).children[0];
-
-            const x = parseFloat(rect.attrs.get('x')!);
-            const width = parseFloat(rect.attrs.get('width')!);
-            // Center of rect should be approximately at 200
-            expect(x + width / 2).toBeCloseTo(200, 0);
-        });
-
-        it('uses contrast text color (white on dark bg, dark on light bg)', () => {
-            const darkBadge = createTransformationBadge(0, 0, 'X', '#000000', '');
-            const lightBadge = createTransformationBadge(0, 0, 'X', '#ffffff', '');
-
-            const darkText = (darkBadge as unknown as FakeElement).children[1];
-            const lightText = (lightBadge as unknown as FakeElement).children[1];
-
-            // Dark background → white text, light background → dark text
-            expect(darkText.attrs.get('fill')).not.toEqual(lightText.attrs.get('fill'));
-        });
-    });
-
-    describe('clearLineageBadges', () => {
-        it('removes all elements with class lineage-badge', () => {
-            const group = fakeGroup();
-            const badge1 = createFakeElement('g', 'http://www.w3.org/2000/svg');
-            badge1.setAttribute('class', 'lineage-badge');
-            const badge2 = createFakeElement('g', 'http://www.w3.org/2000/svg');
-            badge2.setAttribute('class', 'lineage-badge');
-            const nonBadge = createFakeElement('path', 'http://www.w3.org/2000/svg');
-
-            group.appendChild(badge1 as any);
-            group.appendChild(badge2 as any);
-            group.appendChild(nonBadge as any);
-
-            const fg = group as unknown as FakeElement;
-            expect(fg.children.length).toBe(3);
-
-            clearLineageBadges(group as unknown as SVGGElement);
-
-            // Badges should be removed via remove() calls
-            expect(badge1.remove).toHaveBeenCalled();
-            expect(badge2.remove).toHaveBeenCalled();
         });
     });
 

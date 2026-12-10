@@ -1,10 +1,11 @@
 // Lineage View - Visual lineage graph with search and interactive exploration
 
 import { LineagePath, LineageGraph, LineageNode } from '../lineage/types';
-import { FlowResult, FlowAnalyzer } from '../lineage/flowAnalyzer';
+import { FlowAnalyzer } from '../lineage/flowAnalyzer';
 import { LineageViewOptions } from './types';
 import { LineageGraphRenderer } from './lineageGraphRenderer';
 import { ICONS, getWorkspaceNodeIcon } from '../../shared';
+import { escapeHtml } from '../../shared/stringUtils';
 
 /**
  * Generates HTML for lineage visualization
@@ -195,7 +196,7 @@ export class LineageView {
                 <div class="graph-header">
                     <div class="graph-title">
                         <span class="graph-icon">${this.getNodeIcon(centerNode?.type || 'table')}</span>
-                        <h3>${this.escapeHtml(centerName)}</h3>
+                        <h3>${escapeHtml(centerName)}</h3>
                         <span class="node-type-badge">${centerNode?.type || 'table'}</span>
                     </div>
                     <div class="graph-stats">
@@ -224,7 +225,7 @@ export class LineageView {
                     <div class="direction-controls">
                         <button class="direction-btn ${direction === 'upstream' ? 'active' : ''}"
                                 data-direction="upstream"
-                                data-node-id="${this.escapeHtml(centerNodeId)}">
+                                data-node-id="${escapeHtml(centerNodeId)}">
                             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" width="14" height="14">
                                 <path d="M12 19V5M5 12l7-7 7 7"/>
                             </svg>
@@ -232,7 +233,7 @@ export class LineageView {
                         </button>
                         <button class="direction-btn ${direction === 'both' ? 'active' : ''}"
                                 data-direction="both"
-                                data-node-id="${this.escapeHtml(centerNodeId)}">
+                                data-node-id="${escapeHtml(centerNodeId)}">
                             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" width="14" height="14">
                                 <path d="M7 17l5 5 5-5M7 7l5-5 5 5"/>
                             </svg>
@@ -240,7 +241,7 @@ export class LineageView {
                         </button>
                         <button class="direction-btn ${direction === 'downstream' ? 'active' : ''}"
                                 data-direction="downstream"
-                                data-node-id="${this.escapeHtml(centerNodeId)}">
+                                data-node-id="${escapeHtml(centerNodeId)}">
                             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" width="14" height="14">
                                 <path d="M12 5v14M5 12l7 7 7-7"/>
                             </svg>
@@ -252,7 +253,7 @@ export class LineageView {
                                 class="cross-link-btn icon-only"
                                 title="Copy as Markdown"
                                 data-action="copy-lineage-markdown"
-                                data-node-id="${this.escapeHtml(centerNodeId)}">
+                                data-node-id="${escapeHtml(centerNodeId)}">
                             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" width="14" height="14">
                                 <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/>
                                 <path d="M14 2v6h6"/>
@@ -264,8 +265,8 @@ export class LineageView {
                                 class="cross-link-btn icon-only"
                                 title="View Details"
                                 data-action="cross-view-detail"
-                                data-table="${this.escapeHtml(centerName)}"
-                                data-node-id="${this.escapeHtml(centerNodeId)}"
+                                data-table="${escapeHtml(centerName)}"
+                                data-node-id="${escapeHtml(centerNodeId)}"
                                 data-node-type="${centerNode?.type || 'table'}">
                             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" width="14" height="14">
                                 <rect x="3" y="3" width="18" height="18" rx="2"/><path d="M3 9h18M9 3v18"/>
@@ -276,8 +277,8 @@ export class LineageView {
                                 class="cross-link-btn icon-only"
                                 title="Analyze Impact"
                                 data-action="cross-view-impact"
-                                data-table="${this.escapeHtml(centerName)}"
-                                data-node-id="${this.escapeHtml(centerNodeId)}"
+                                data-table="${escapeHtml(centerName)}"
+                                data-node-id="${escapeHtml(centerNodeId)}"
                                 data-node-type="${centerNode?.type || 'table'}">
                             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" width="14" height="14">
                                 <circle cx="12" cy="12" r="10"/><path d="M12 8v4l3 3"/>
@@ -429,7 +430,7 @@ export class LineageView {
 
                 <!-- Hidden data for JS (uses a div because the sanitizer strips script tags) -->
                 <div id="lineage-graph-data" style="display:none"
-                     data-center-node-id="${this.escapeHtml(centerNodeId)}"
+                     data-center-node-id="${escapeHtml(centerNodeId)}"
                      data-direction="${direction}"
                      data-depth="${depth}"
                      data-node-count="${renderableGraph.nodes.length}"
@@ -481,12 +482,12 @@ export class LineageView {
         return nodeConnections.map(({ node, upstreamCount, downstreamCount, total }) => `
             <button class="lineage-table-item connection-${this.getConnectionStrength(total)}"
                     data-action="select-node"
-                    data-node-id="${this.escapeHtml(node.id)}"
-                    data-name="${this.escapeHtml(node.name)}"
+                    data-node-id="${escapeHtml(node.id)}"
+                    data-name="${escapeHtml(node.name)}"
                     data-type="${node.type}"
                     data-total="${total}">
                 <span class="table-item-icon">${this.getNodeIcon(node.type)}</span>
-                <span class="table-item-name">${this.escapeHtml(node.name)}</span>
+                <span class="table-item-name">${escapeHtml(node.name)}</span>
                 <span class="table-item-type">${node.type}</span>
                 <span class="table-item-connections" title="${upstreamCount} upstream, ${downstreamCount} downstream">
                     <span class="conn-badge">↑${upstreamCount}</span>
@@ -516,12 +517,12 @@ export class LineageView {
         return nodeConnections.slice(0, limit).map(({ node, upstreamCount, downstreamCount, total }) => `
             <button class="popular-item connection-${this.getConnectionStrength(total)}"
                     data-action="select-node"
-                    data-node-id="${this.escapeHtml(node.id)}"
-                    data-node-name="${this.escapeHtml(node.name)}"
+                    data-node-id="${escapeHtml(node.id)}"
+                    data-node-name="${escapeHtml(node.name)}"
                     data-node-type="${node.type}"
                     data-total="${total}">
                 <span class="popular-icon">${this.getNodeIcon(node.type)}</span>
-                <span class="popular-name">${this.escapeHtml(node.name)}</span>
+                <span class="popular-name">${escapeHtml(node.name)}</span>
                 <span class="popular-type-badge">${node.type}</span>
                 <span class="popular-connections" title="${upstreamCount} upstream, ${downstreamCount} downstream">
                     <span class="conn-up">\u2191${upstreamCount}</span>
@@ -600,26 +601,26 @@ export class LineageView {
 
         if (isExternal) {
             if (direction === 'upstream') {
-                message = `No upstream dependencies found for <strong>${this.escapeHtml(nodeName)}</strong>.`;
+                message = `No upstream dependencies found for <strong>${escapeHtml(nodeName)}</strong>.`;
                 hint = 'This is an external reference — its definition is not in the indexed workspace, so upstream lineage is unavailable.';
             } else if (direction === 'downstream') {
-                message = `No downstream consumers found for <strong>${this.escapeHtml(nodeName)}</strong>.`;
+                message = `No downstream consumers found for <strong>${escapeHtml(nodeName)}</strong>.`;
                 hint = 'This is an external reference — only relationships visible within the indexed workspace are shown.';
             } else {
-                message = `<strong>${this.escapeHtml(nodeName)}</strong> is an external reference with limited lineage.`;
+                message = `<strong>${escapeHtml(nodeName)}</strong> is an external reference with limited lineage.`;
                 hint = 'Its definition is not in the indexed workspace. Ensure the source files are included in the workspace scope and refresh the index.';
             }
             showDirectionButtons = direction !== 'both';
         } else if (direction === 'upstream') {
-            message = `No upstream dependencies found for <strong>${this.escapeHtml(nodeName)}</strong>.`;
+            message = `No upstream dependencies found for <strong>${escapeHtml(nodeName)}</strong>.`;
             hint = 'This appears to be a source table with no incoming data flows.';
             showDirectionButtons = true;
         } else if (direction === 'downstream') {
-            message = `No downstream consumers found for <strong>${this.escapeHtml(nodeName)}</strong>.`;
+            message = `No downstream consumers found for <strong>${escapeHtml(nodeName)}</strong>.`;
             hint = 'No other tables or views reference this table.';
             showDirectionButtons = true;
         } else {
-            message = `<strong>${this.escapeHtml(nodeName)}</strong> has no upstream or downstream relationships.`;
+            message = `<strong>${escapeHtml(nodeName)}</strong> has no upstream or downstream relationships.`;
             hint = 'It may be an isolated table or its relationships haven\'t been detected yet.';
         }
 
@@ -627,7 +628,7 @@ export class LineageView {
             <div class="lineage-no-relations">
                 <div class="single-node">
                     <span class="node-icon">${this.getNodeIcon(nodeType)}</span>
-                    <span class="node-name">${this.escapeHtml(nodeName)}</span>
+                    <span class="node-name">${escapeHtml(nodeName)}</span>
                     <span class="node-type-badge">${nodeType}</span>
                 </div>
                 <p class="no-relations-msg">${message}</p>
@@ -641,7 +642,7 @@ export class LineageView {
                     <p>Try viewing:</p>
                     <div class="suggestion-buttons">
                         ${direction !== 'both' ? `
-                        <button class="direction-btn" data-direction="both" data-node-id="${this.escapeHtml(nodeId)}">
+                        <button class="direction-btn" data-direction="both" data-node-id="${escapeHtml(nodeId)}">
                             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" width="16" height="16">
                                 <path d="M7 17l5 5 5-5M7 7l5-5 5 5"/>
                             </svg>
@@ -649,7 +650,7 @@ export class LineageView {
                         </button>
                         ` : ''}
                         ${direction !== 'downstream' ? `
-                        <button class="direction-btn" data-direction="downstream" data-node-id="${this.escapeHtml(nodeId)}">
+                        <button class="direction-btn" data-direction="downstream" data-node-id="${escapeHtml(nodeId)}">
                             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" width="16" height="16">
                                 <path d="M12 5v14M5 12l7 7 7-7"/>
                             </svg>
@@ -657,7 +658,7 @@ export class LineageView {
                         </button>
                         ` : ''}
                         ${direction !== 'upstream' ? `
-                        <button class="direction-btn" data-direction="upstream" data-node-id="${this.escapeHtml(nodeId)}">
+                        <button class="direction-btn" data-direction="upstream" data-node-id="${escapeHtml(nodeId)}">
                             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" width="16" height="16">
                                 <path d="M12 19V5M5 12l7-7 7 7"/>
                             </svg>
@@ -691,15 +692,6 @@ export class LineageView {
     // ==================== Legacy Methods (kept for backward compatibility) ====================
 
     /**
-     * Generate an overview of all lineage relationships in the workspace
-     * @deprecated Use generateLineageSearchView instead
-     */
-    generateLineageOverview(graph: LineageGraph): string {
-        // Delegate to new search view for better UX
-        return this.generateLineageSearchView(graph);
-    }
-
-    /**
      * Generate lineage view HTML
      */
     generateLineageView(
@@ -726,7 +718,7 @@ export class LineageView {
                 <div class="path-node ${node.type}">
                     <div class="node-icon">${this.getNodeIcon(node.type)}</div>
                     <div class="node-info">
-                        <strong>${this.escapeHtml(node.name)}</strong>
+                        <strong>${escapeHtml(node.name)}</strong>
                         <span class="node-type">${node.type}</span>
                     </div>
                     ${showColumns && node.columnInfo ? this.generateColumnPreview([node.columnInfo]) : ''}
@@ -788,44 +780,13 @@ export class LineageView {
     }
 
     /**
-     * Generate flow diagram HTML
-     */
-    generateFlowDiagram(flow: FlowResult): string {
-        let html = `
-            <div class="flow-diagram">
-                <h3>Data Flow (${flow.nodes.length} nodes)</h3>
-                <div class="flow-summary">
-                    <span>Depth: ${flow.depth}</span>
-                    <span>Paths: ${flow.paths.length}</span>
-                </div>
-                <div class="flow-nodes">
-        `;
-
-        for (const node of flow.nodes) {
-            html += `
-                <div class="flow-node ${node.type}">
-                    ${this.getNodeIcon(node.type)}
-                    <span>${this.escapeHtml(node.name)}</span>
-                </div>
-            `;
-        }
-
-        html += `
-                </div>
-            </div>
-        `;
-
-        return html;
-    }
-
-    /**
      * Generate column preview
      */
     private generateColumnPreview(columns: any[]): string {
         const preview = columns.slice(0, 3).map(c => c.name).join(', ');
         const more = columns.length > 3 ? ` +${columns.length - 3}` : '';
 
-        return `<div class="column-preview">${this.escapeHtml(preview)}${more}</div>`;
+        return `<div class="column-preview">${escapeHtml(preview)}${more}</div>`;
     }
 
     /**
@@ -848,15 +809,4 @@ export class LineageView {
         return 'high';
     }
 
-    /**
-     * Escape HTML entities
-     */
-    private escapeHtml(text: string): string {
-        return text
-            .replace(/&/g, '&amp;')
-            .replace(/</g, '&lt;')
-            .replace(/>/g, '&gt;')
-            .replace(/"/g, '&quot;')
-            .replace(/'/g, '&#039;');
-    }
 }

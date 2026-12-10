@@ -43,7 +43,6 @@ describe('phase 2.1 dark surface blue-tint cleanup', () => {
 });
 
 describe('phase 2.2 dark muted text values', () => {
-    const theme = readSource('src/shared/theme.ts');
     const themeTokens = readSource('src/shared/themeTokens.ts');
     const colors = readSource('src/webview/constants/colors.ts');
     const variablesStyles = readSource('src/workspace/ui/styles/variables.ts');
@@ -51,8 +50,6 @@ describe('phase 2.2 dark muted text values', () => {
     it('uses #71717A/#71717a for dark muted text tokens', () => {
         expect(themeTokens).toContain("textMuted: '#71717A'");
         expect(themeTokens).not.toContain("textMuted: '#94A3B8'");
-        expect(theme).toContain("import { UI_SURFACE, WORKSPACE_ACCENT_COLORS } from './themeTokens';");
-        expect(theme).toContain('textMuted: UI_SURFACE.dark.textMuted,');
         expect(colors).toContain("import { NODE_SURFACE as SHARED_NODE_SURFACE, UI_SURFACE } from '../../shared/themeTokens';");
         setHighContrastMode(false);
         expect(UI_COLORS.textMuted).toBe('#71717A');
@@ -87,20 +84,17 @@ describe('phase 2.4 localStorage wrappers', () => {
 
 describe('phase 2.5 shared monospace font stack', () => {
     const themeTokens = readSource('src/shared/themeTokens.ts');
-    const sharedIndex = readSource('src/shared/index.ts');
     const renderer = readSource('src/webview/renderer.ts');
     const edgeRenderer = readSource('src/webview/rendering/edgeRenderer.ts');
 
-    it('defines and re-exports MONO_FONT_STACK token', () => {
+    it('defines the MONO_FONT_STACK token', () => {
         expect(themeTokens).toContain("export const MONO_FONT_STACK = \"'SF Mono', Monaco, 'Cascadia Code', 'Menlo', 'Consolas', monospace\"");
-        expect(sharedIndex).toContain('MONO_FONT_STACK,');
     });
 
-    it('uses MONO_FONT_STACK in renderer and edge renderer panels', () => {
+    it('uses MONO_FONT_STACK in the renderer clause panel', () => {
         expect(renderer).toContain("import { MONO_FONT_STACK } from '../shared/themeTokens';");
         expect(renderer).toContain('font-family: ${MONO_FONT_STACK};');
-        expect(edgeRenderer).toContain("import { EDGE_THEME, MONO_FONT_STACK } from '../../shared/themeTokens';");
-        expect(edgeRenderer).toContain('monoFontStack: MONO_FONT_STACK,');
+        expect(renderer).toContain('monoFontStack: MONO_FONT_STACK,');
     });
 
     it('removes previous inline monospace stacks from updated renderers', () => {
