@@ -800,7 +800,6 @@ function analyzeAggregatePerformance(
     
     let hasCountStar = false;
     let hasCountDistinct = false;
-    let groupByColumnCount = 0;
     
     ast.columns.forEach((col: any) => {
         if (col.expr && col.expr.type === 'aggr_func') {
@@ -829,7 +828,7 @@ function analyzeAggregatePerformance(
     // Check GROUP BY column count
     const groupByItems = getAstList(ast.groupby);
     if (groupByItems.length > 0) {
-        groupByColumnCount = groupByItems.length;
+        const groupByColumnCount = groupByItems.length;
         if (groupByColumnCount > 5) {
             hints.push({
                 type: 'warning',

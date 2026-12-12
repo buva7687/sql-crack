@@ -1365,7 +1365,7 @@ function extractGroupingSetsColumns(groupingSetsBody: string): string[] {
         .filter(Boolean);
 
     for (const groupingItem of groupingItems) {
-        let values: string[] = [];
+        let values: string[];
         if (groupingItem.startsWith('(') && groupingItem.endsWith(')')) {
             const inner = groupingItem.slice(1, -1);
             values = splitTopLevelComma(inner);

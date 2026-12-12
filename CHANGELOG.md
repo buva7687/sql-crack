@@ -12,6 +12,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Automatic detection of Databricks SQL, and a hint to switch to Databricks when its syntax appears under another dialect.
 
 ### Fixed
+- Update DOMPurify, Terser and minimatch to address dependency advisories. Upgrade ESLint to remove the affected legacy glob dependency.
 - Include scalar subqueries in T-SQL variable initializers in SQL Flow and Workspace dependencies. Parse static procedure bodies around transaction commands without losing read/write roles or source locations; unsupported IF/WHILE control flow now reports partial analysis.
 - Keep large SQL Flow graphs responsive with a faster layered layout above 1,000 nodes or 1,000 edges, preserving layout direction, node spacing and cycles and keeping each table next to the join that uses it.
 - Reduce Workspace worker transfers and cached indexes by omitting unused query input/output summaries while retaining column lineage. Reuse column-flow adjacency maps until the graph is rebuilt.
@@ -1837,7 +1838,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ---
 
-[Unreleased]: https://github.com/buva7687/sql-crack/compare/v1.0.1...HEAD
+[Unreleased]: https://github.com/buva7687/sql-crack/compare/v1.0.2...HEAD
+[1.0.2]: https://github.com/buva7687/sql-crack/compare/v1.0.1...v1.0.2
 [1.0.1]: https://github.com/buva7687/sql-crack/compare/v1.0.0...v1.0.1
 [1.0.0]: https://github.com/buva7687/sql-crack/compare/v0.9.4...v1.0.0
 [0.9.4]: https://github.com/buva7687/sql-crack/compare/v0.9.3...v0.9.4

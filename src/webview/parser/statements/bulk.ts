@@ -415,7 +415,7 @@ function parseCopyIntoStatement(args: TryParseBulkStatementArgs, strippedSql: st
     const sourceSpec = match[2].trim();
     const targetIsExternal = target.kind === 'external' || target.label.startsWith('@');
 
-    let sourceRootId: string | null = null;
+    let sourceRootId: string | null;
     if (sourceSpec.startsWith('(')) {
         const closeParen = findMatchingParen(sourceSpec, 0);
         if (closeParen === -1) {

@@ -10,7 +10,6 @@
  * Uses `any` values to stay compatible with node-sql-parser's untyped output,
  * while still documenting the expected shape of each node type.
  */
-// eslint-disable-next-line @typescript-eslint/no-explicit-any
 type AstNode = Record<string, any>;
 
 /**

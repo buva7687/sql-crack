@@ -4,7 +4,6 @@
  * Run with: npm run benchmark
  */
 
-/* eslint-disable @typescript-eslint/no-var-requires */
 const fs = require('fs');
 const path = require('path');
 const { Parser } = require('node-sql-parser');

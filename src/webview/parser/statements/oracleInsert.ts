@@ -442,7 +442,7 @@ export function tryParseCompatibleOracleInsertStatement(args: TryParseCompatible
     const edges: FlowEdge[] = [];
     const branchDetails = branches.map(describeBranch);
 
-    let sourceRootId: string | null = null;
+    let sourceRootId: string | null;
     const selectAst = parseSelectAst(querySql);
     if (selectAst) {
         const previousType = context.statementType;

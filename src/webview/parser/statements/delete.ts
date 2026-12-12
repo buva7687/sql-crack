@@ -473,7 +473,7 @@ export function tryParseCompatibleDeleteStatement(args: TryParseCompatibleDelete
     const nodes: FlowNode[] = [];
     const edges: FlowEdge[] = [];
 
-    let sourceRootId: string | null = null;
+    let sourceRootId: string | null;
     const syntheticSelect = `SELECT * FROM ${usingClause}`;
     const syntheticAst = parseSelectAst(syntheticSelect, context.dialect);
     if (syntheticAst) {

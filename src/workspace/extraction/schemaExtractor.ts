@@ -398,7 +398,7 @@ export class SchemaExtractor {
             };
         } catch (error) {
             const message = error instanceof Error ? error.message : String(error);
-            throw new Error(`CREATE TABLE extraction failed: ${message}`);
+            throw new Error(`CREATE TABLE extraction failed: ${message}`, { cause: error });
         }
     }
 
@@ -438,7 +438,7 @@ export class SchemaExtractor {
             };
         } catch (error) {
             const message = error instanceof Error ? error.message : String(error);
-            throw new Error(`CREATE VIEW extraction failed: ${message}`);
+            throw new Error(`CREATE VIEW extraction failed: ${message}`, { cause: error });
         }
     }
 

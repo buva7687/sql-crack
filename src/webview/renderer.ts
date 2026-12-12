@@ -3891,4 +3891,3 @@ export function getJoinVennDiagram(joinType: string, isDark: boolean = true): st
 export function getJoinColor(joinType: string): string {
     return getJoinColorFeature(joinType);
 }
-
