@@ -72,23 +72,3 @@ export interface LineagePath {
     edges: LineageEdge[];
     depth: number;
 }
-
-/**
- * Query options for lineage traversal
- */
-export interface LineageQuery {
-    nodeId: string;
-    direction: 'upstream' | 'downstream' | 'both';
-    depth: number;             // -1 for unlimited
-    includeColumns: boolean;
-    filterTypes?: LineageNode['type'][];
-}
-
-/**
- * Lineage node creation options
- */
-export interface LineageNodeOptions {
-    includeExternal: boolean;
-    includeColumns: boolean;
-    resolveCTEs: boolean;
-}

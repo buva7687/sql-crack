@@ -7,10 +7,8 @@ import {
     getViewportBounds,
     isNodeInViewport,
     getVisibleElements,
-    calculateGraphBounds,
     shouldVirtualize,
     setVirtualizationConfig,
-    getVirtualizationConfig,
 } from '../../../../src/webview/virtualization';
 import { updateNodeEdgesFeature } from '../../../../src/webview/rendering/virtualizedViewport';
 import type { FlowNode, FlowEdge } from '../../../../src/webview/types';
@@ -228,48 +226,6 @@ describe('updateNodeEdgesFeature', () => {
 });
 
 // ============================================================
-// calculateGraphBounds
-// ============================================================
-
-describe('calculateGraphBounds', () => {
-    it('returns default bounds for empty array', () => {
-        const bounds = calculateGraphBounds([]);
-        expect(bounds.minX).toBe(0);
-        expect(bounds.maxX).toBe(400);
-        expect(bounds.minY).toBe(0);
-        expect(bounds.maxY).toBe(300);
-    });
-
-    it('computes tight bounds around single node', () => {
-        const node = makeNode({ id: 'a', x: 50, y: 30, width: 180, height: 60 });
-        const bounds = calculateGraphBounds([node]);
-        expect(bounds.minX).toBe(50);
-        expect(bounds.maxX).toBe(230); // 50+180
-        expect(bounds.minY).toBe(30);
-        expect(bounds.maxY).toBe(90); // 30+60
-    });
-
-    it('computes correct bounds for multiple nodes', () => {
-        const nodes = [
-            makeNode({ id: 'a', x: 10, y: 20, width: 100, height: 50 }),
-            makeNode({ id: 'b', x: 300, y: 400, width: 200, height: 80 }),
-        ];
-        const bounds = calculateGraphBounds(nodes);
-        expect(bounds.minX).toBe(10);
-        expect(bounds.maxX).toBe(500); // 300+200
-        expect(bounds.minY).toBe(20);
-        expect(bounds.maxY).toBe(480); // 400+80
-    });
-
-    it('handles negative coordinates', () => {
-        const node = makeNode({ id: 'neg', x: -100, y: -50, width: 80, height: 40 });
-        const bounds = calculateGraphBounds([node]);
-        expect(bounds.minX).toBe(-100);
-        expect(bounds.maxX).toBe(-20); // -100+80
-    });
-});
-
-// ============================================================
 // shouldVirtualize
 // ============================================================
 
@@ -293,28 +249,5 @@ describe('shouldVirtualize', () => {
     it('returns false when disabled', () => {
         setVirtualizationConfig({ enabled: false });
         expect(shouldVirtualize(500)).toBe(false);
-    });
-});
-
-// ============================================================
-// Config management
-// ============================================================
-
-describe('virtualization config', () => {
-    afterEach(() => {
-        setVirtualizationConfig({ enabled: true, minNodesForVirtualization: 50, padding: 100 });
-    });
-
-    it('getVirtualizationConfig returns a copy', () => {
-        const config = getVirtualizationConfig();
-        config.padding = 999;
-        expect(getVirtualizationConfig().padding).not.toBe(999);
-    });
-
-    it('setVirtualizationConfig merges partial updates', () => {
-        setVirtualizationConfig({ padding: 200 });
-        const config = getVirtualizationConfig();
-        expect(config.padding).toBe(200);
-        expect(config.enabled).toBe(true); // unchanged
     });
 });

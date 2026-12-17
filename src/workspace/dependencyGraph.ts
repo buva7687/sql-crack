@@ -1,7 +1,7 @@
 // Dependency Graph Builder - Create visualization graph from index
 
 import * as path from 'path';
-import { getStatementRelations } from './statementRelations';
+import { getStatementRelations, isQueryBackedTable } from './statementRelations';
 import {
     WorkspaceIndex,
     WorkspaceDependencyGraph,
@@ -13,35 +13,16 @@ import {
     TableReference,
     SchemaDefinition
 } from './types';
-import { getDisplayName, getQualifiedKey, normalizeIdentifier, parseQualifiedKey } from './identifiers';
+import {
+    getDefinitionKey,
+    getDefinitionNameKey,
+    getDisplayName,
+    getReferenceKey,
+    getReferenceNameKey,
+    parseQualifiedKey,
+} from './identifiers';
 
 type DefinitionNameIndex = Map<string, SchemaDefinition[]>;
-
-function getDefinitionKey(definition: SchemaDefinition): string {
-    return getQualifiedKey(definition.name, definition.schema, definition);
-}
-
-function getReferenceKey(reference: TableReference): string {
-    return getQualifiedKey(reference.tableName, reference.schema, reference);
-}
-
-function getDefinitionNameKey(definition: SchemaDefinition | undefined): string | undefined {
-    return normalizeIdentifier(
-        definition?.name,
-        definition?.nameQuoted,
-        definition?.identifierCaseFolding,
-        definition?.quotedIdentifiersCaseSensitive
-    );
-}
-
-function getReferenceNameKey(reference: TableReference | undefined): string | undefined {
-    return normalizeIdentifier(
-        reference?.tableName,
-        reference?.nameQuoted,
-        reference?.identifierCaseFolding,
-        reference?.quotedIdentifiersCaseSensitive
-    );
-}
 
 function getDefinitionDisplayName(definition: SchemaDefinition): string {
     return getDisplayName(definition.name, definition.schema, definition.catalog);
@@ -281,10 +262,7 @@ function buildTableGraph(
     // Views reference tables, so create edges from views to their source tables.
     for (const analysis of index.files.values()) {
         const dependentDefinitions = analysis.definitions
-            .filter(def => def.type === 'view' || (
-                def.type === 'table'
-                && (/\bAS\s+(?:SELECT|\()/i.test(def.sql) || /^\s*(?:WITH[\s\S]+?)?SELECT[\s\S]+?\bINTO\b/i.test(def.sql))
-            ))
+            .filter(def => def.type === 'view' || isQueryBackedTable(def))
             .sort((a, b) => (a.lineNumber || Number.MAX_SAFE_INTEGER) - (b.lineNumber || Number.MAX_SAFE_INTEGER));
 
         for (let definitionIndex = 0; definitionIndex < dependentDefinitions.length; definitionIndex++) {

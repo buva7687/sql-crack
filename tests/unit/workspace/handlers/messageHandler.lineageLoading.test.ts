@@ -155,6 +155,16 @@ describe('MessageHandler lineage null-state rendering', () => {
                 }),
             }),
         });
+
+        await handler.handleMessage({
+            command: 'switchToImpactView', requestId: 43, resetForm: true,
+        } as Parameters<MessageHandler['handleMessage']>[0]);
+
+        expect(context.setCurrentImpactReport).toHaveBeenCalledWith(null);
+        expect(postMessage).toHaveBeenLastCalledWith({
+            command: 'impactFormResult',
+            data: { html: '<div>impact-form</div>', requestId: 43 },
+        });
     });
 });
 

@@ -1,8 +1,10 @@
-import { astifySql, prepareSqlAst } from '../astUtils';
 import { Parser } from 'node-sql-parser';
 import type { FlowEdge, FlowNode, ParseResult, QueryStats } from '../../types';
 import type { ParserContext } from '../context';
 import { findMatchingParen, maskStringsAndComments, stripSqlComments } from '../dialects/preprocessing';
+import { preprocessDatabricksSyntax } from '../dialects/databricks';
+import { getParserGrammar } from '../../../shared/dialect';
+import { astifySql, prepareSqlAst } from '../astUtils';
 
 type GenIdFn = (prefix: string) => string;
 type ProcessSelectFn = (
@@ -270,14 +272,11 @@ function createQueryResultNode(nodes: FlowNode[], genId: GenIdFn, label: string,
 
 function parseSelectAst(selectSql: string, dialect: ParserContext['dialect']): any | null {
     const parser = new Parser();
-    const parserDialect = dialect === 'Oracle'
-        ? 'PostgreSQL'
-        : dialect === 'Teradata'
-            ? 'MySQL'
-            : dialect;
+    const parserDialect = getParserGrammar(dialect);
 
+    const preparedSql = preprocessDatabricksSyntax(selectSql, dialect) ?? selectSql;
     try {
-        return prepareSqlAst(astifySql(parser, selectSql, parserDialect), selectSql, dialect);
+        return prepareSqlAst(astifySql(parser, preparedSql, parserDialect), preparedSql, dialect);
     } catch {
         if (dialect === 'Redshift') {
             try {

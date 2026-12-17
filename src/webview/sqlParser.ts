@@ -1,4 +1,3 @@
-import { astifySql, prepareSqlAst } from './parser/astUtils';
 import { Parser } from 'node-sql-parser';
 import { analyzePerformance } from './performanceAnalyzer';
 import {
@@ -7,6 +6,9 @@ import {
     rankDialectScores
 } from './parser/dialects/detection';
 import { regexFallbackParse } from './parser/dialects/fallback';
+import { annotateDatabricksNodes, collectDatabricksAnnotations, normalizeDatabricksIdentifiers, restoreDatabricksAst, rewriteDatabricksSyntax } from './parser/dialects/databricks';
+import { getParserGrammar } from '../shared/dialect';
+import { astifySql, getDeclarationQuery, prepareSqlAst } from './parser/astUtils';
 import {
     collapseSnowflakePaths,
     hasOracleHints,
@@ -22,6 +24,7 @@ import {
     normalizeSelectIntoTargets,
     rewriteUnsupportedPostgresWindowFunctionsForCompatibility,
     preprocessSnowflakeSyntax,
+    preprocessDatabricksSyntax,
     preprocessTeradataSyntax,
     rewriteGroupingSets,
     maskStringsAndComments,
@@ -73,7 +76,7 @@ import {
     tryParseSessionCommand,
     tryProcessDmlStatements
 } from './parser/statements';
-import { escapeRegex } from '../shared';
+import { escapeRegex, getSqlServerProcedureBodyStart } from '../shared';
 
 // Import types from centralized type definitions
 import {
@@ -130,6 +133,7 @@ export type {
 export { getNodeColor };
 export { DEFAULT_VALIDATION_LIMITS, splitSqlStatements, validateSql };
 export { detectDialect, hoistNestedCtes, preprocessHashTempTableIdentifiers, preprocessRedshiftSyntax, preprocessRedshiftTypes, preprocessPostgresSyntax, preprocessTransactSqlSyntax, preprocessOracleSyntax, preprocessSnowflakeSyntax, preprocessTeradataSyntax, preprocessForParsing, rewriteGroupingSets, collapseSnowflakePaths, stripFilterClauses };
+export { preprocessDatabricksSyntax };
 export type { DialectDetectionResult };
 
 // Track table usage
@@ -198,6 +202,7 @@ const DIALECT_DIRECTIVE_MATCHERS: Array<{ pattern: RegExp; dialect: SqlDialect }
     { pattern: /\bmysql\b/i, dialect: 'MySQL' },
     { pattern: /\bsqlite\b/i, dialect: 'SQLite' },
     { pattern: /\bhive\b/i, dialect: 'Hive' },
+    { pattern: /\bdatabricks\b|\bspark(?:\s*sql)?\b|\bdbx\b/i, dialect: 'Databricks' },
     { pattern: /\bathena\b/i, dialect: 'Athena' },
     { pattern: /\btrino\b/i, dialect: 'Trino' },
     { pattern: /\boracle\b/i, dialect: 'Oracle' },
@@ -991,7 +996,8 @@ function tryParseDialectProxyAstFallback(parser: Parser, sql: string, dialect: S
     const commentStripped = stripSqlComments(sql);
 
     // node-sql-parser has incomplete Snowflake grammar for some DML (notably DELETE ... WHERE).
-    if (dialect === 'Snowflake' && ['DELETE', 'MERGE'].includes(keyword)) {
+    // Databricks parses through the same grammar after its rewrites.
+    if ((dialect === 'Snowflake' || dialect === 'Databricks') && ['DELETE', 'MERGE'].includes(keyword)) {
         proxyDialect = 'PostgreSQL';
     }
 
@@ -1076,6 +1082,20 @@ function applyParserCompatibilityPreprocessing(
     context: ParserContext
 ): string {
     let transformedSql = sql;
+
+    if (dialect === 'Databricks') {
+        const databricks = rewriteDatabricksSyntax(transformedSql);
+        transformedSql = databricks.sql;
+        if (databricks.features.length > 0) {
+            pushHintOnce(context, {
+                type: 'info',
+                message: `Rewrote Databricks syntax for parser compatibility: ${databricks.features.join(', ')}`,
+                suggestion: 'Tables, joins and write targets are preserved. Storage options, sampling and time travel are not part of the graph; time travel is listed on the table node.',
+                category: 'best-practice',
+                severity: 'low',
+            });
+        }
+    }
 
     const { rewritten: jinjaRewrittenSql, hadJinja } = preprocessJinjaTemplates(transformedSql);
     if (hadJinja) {
@@ -1266,6 +1286,11 @@ function parseSqlForDialect(sql: string, dialect: SqlDialect, options: ParseOpti
     if (!sql || !sql.trim()) {
         return { nodes, edges, stats: context.stats, hints: context.hints, sql, columnLineage: [], tableUsage: new Map(), error: 'No SQL provided' };
     }
+    if (dialect === 'TransactSQL' && getSqlServerProcedureBodyStart(sql) !== null) {
+        context.hints.push({ type: 'info', message: 'Showing the procedure body as static data flow',
+            suggestion: 'These dependencies describe the procedure body. Creating the procedure does not execute its data statements.',
+            category: 'best-practice', severity: 'low' });
+    }
 
     const bulkResult = tryParseBulkDataStatement({
         context,
@@ -1358,10 +1383,8 @@ function parseSqlForDialect(sql: string, dialect: SqlDialect, options: ParseOpti
         let parsedSql = sql;
 
         const parseWithDialect = (targetDialect: SqlDialect, sqlText: string = sql): any => {
-            // Oracle and Teradata are not supported by node-sql-parser; use proxy dialects
-            const parserDialect = targetDialect === 'Oracle' ? 'PostgreSQL'
-                : targetDialect === 'Teradata' ? 'MySQL'
-                : targetDialect;
+            // Unsupported dialects use an existing grammar with their own identifier semantics.
+            const parserDialect = getParserGrammar(targetDialect);
             try {
                 const parsed = astifySql(parser, sqlText, parserDialect);
                 parsedSql = sqlText;
@@ -1450,10 +1473,21 @@ function parseSqlForDialect(sql: string, dialect: SqlDialect, options: ParseOpti
         }
         const statements = (Array.isArray(ast) ? ast : [ast]).filter(Boolean);
         prepareSqlAst(statements, parsedSql, effectiveDialect);
+        // Annotation scopes follow the SELECT order after Jinja and CTE hoisting.
+        let databricksAnnotations = null;
+        if (effectiveDialect === 'Databricks') {
+            const annotationSource = preprocessJinjaTemplates(normalizeDatabricksIdentifiers(originalSql)).rewritten;
+            databricksAnnotations = collectDatabricksAnnotations(hoistNestedCtes(annotationSource) ?? annotationSource, originalSql);
+        }
+        if (databricksAnnotations) { restoreDatabricksAst(statements, databricksAnnotations); }
 
         for (const stmt of statements) {
             processStatement(context, stmt, nodes, edges);
         }
+        if (nodes.length === 0 && statements.length > 0) {
+            throw new Error('The parser returned an unsupported statement shape; showing partial analysis');
+        }
+        if (databricksAnnotations) { annotateDatabricksNodes(nodes, databricksAnnotations); }
 
         // Calculate complexity
         calculateComplexity(context);
@@ -1472,7 +1506,7 @@ function parseSqlForDialect(sql: string, dialect: SqlDialect, options: ParseOpti
 
         // Extract the inner SELECT from DDL statements (CREATE/REPLACE VIEW, CREATE TABLE AS SELECT)
         // so column lineage and performance analysis can operate on the SELECT's structure
-        let innerSelectStmt = statements[0];
+        let innerSelectStmt = getDeclarationQuery(statements[0]) ?? statements[0];
         if (innerSelectStmt && innerSelectStmt.type?.toLowerCase() === 'create') {
             if (innerSelectStmt.select) {
                 innerSelectStmt = innerSelectStmt.select;
@@ -1669,6 +1703,13 @@ function processStatement(context: ParserContext, stmt: any, nodes: FlowNode[], 
     try {
         if (context.statementType === 'select') {
             return processSelect(context, stmt, nodes, edges);
+        }
+        const declaration = getDeclarationQuery(stmt);
+        if (declaration) {
+            const root = processSelect(context, declaration, nodes, edges);
+            const node = nodes.find(node => node.id === root);
+            if (node) { node.label = 'DECLARE'; node.description = 'Variable initialization'; }
+            return root;
         }
 
         // For non-SELECT, create a simple representation

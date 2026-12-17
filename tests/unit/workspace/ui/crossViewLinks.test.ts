@@ -63,12 +63,8 @@ describe('workspace cross-view linking', () => {
         const graph = createGraph();
         const table = graph.nodes.get('table:orders')!;
         const explorer = new TableExplorer();
-        const tableListHtml = explorer.generateTableList(graph);
         const tableHtml = explorer.generateTableView({ table, graph });
 
-        expect(tableListHtml).toContain('role="button"');
-        expect(tableListHtml).toContain('tabindex="0"');
-        expect(tableListHtml).toContain('aria-label="Explore table orders"');
         expect(tableHtml).toContain('aria-label="View lineage for orders"');
         expect(tableHtml).toContain('aria-label="Analyze impact for orders"');
         expect(tableHtml).toContain('title="View lineage for orders"');
@@ -111,7 +107,7 @@ describe('workspace cross-view linking', () => {
         const css = getWebviewStyles(true);
 
         expect(script).toContain("action.indexOf('cross-view-') === 0");
-        expect(script).toContain('scheduleImpactSelectionPrefill');
+        expect(script).toContain('openImpactFormForTarget(tableName, inferredNodeId, nodeType)');
         expect(script).toContain("switchToView('lineage'");
         expect(script).toContain("action === 'cross-view-detail'");
         expect(script).not.toContain('cross-view-table-explorer');

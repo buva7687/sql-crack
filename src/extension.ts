@@ -7,11 +7,10 @@ import {
     createDiagnosticsFromBatch,
     SqlCrackCodeActionProvider,
 } from './diagnostics';
-import { stripSqlComments } from './shared/stringUtils';
 import { normalizeDialect } from './shared/dialect';
 import { normalizeFileExtensions } from './shared/fileExtensions';
 import { normalizeAdvancedLimit } from './shared/limits';
-import { preprocessJinjaTemplates } from './webview/parser/dialects/jinjaPreprocessor';
+import { hasExecutableSql } from './webview/parser/dialects/jinjaPreprocessor';
 import { DiagnosticsClient } from './diagnosticsClient';
 import type { SqlDialect } from './webview/types';
 
@@ -161,11 +160,6 @@ function updateSqlLikeFileContext(editor: vscode.TextEditor | undefined): void {
         .then(undefined, (error: unknown) => {
             logger.warn(`Failed to set sqlCrack.isAdditionalSqlFile context: ${String(error)}`);
         });
-}
-
-function hasExecutableSql(sql: string): boolean {
-    const { rewritten } = preprocessJinjaTemplates(sql);
-    return stripSqlComments(rewritten, { preserveHashTempIdentifiers: false }).trim().length > 0;
 }
 
 async function loadWorkspacePanel() {

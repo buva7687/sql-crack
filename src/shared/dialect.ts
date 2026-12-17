@@ -6,7 +6,7 @@
  */
 const KNOWN_DIALECTS = [
     'MySQL', 'PostgreSQL', 'TransactSQL', 'MariaDB', 'SQLite', 'Snowflake', 'BigQuery',
-    'Hive', 'Redshift', 'Athena', 'Trino', 'Oracle', 'Teradata'
+    'Hive', 'Redshift', 'Athena', 'Trino', 'Oracle', 'Teradata', 'Databricks'
 ] as const;
 
 const DIALECT_ALIASES: Record<string, string> = {
@@ -19,6 +19,10 @@ const DIALECT_ALIASES: Record<string, string> = {
     'plsql': 'Oracle',
     'postgres': 'PostgreSQL',
     'presto': 'Trino',
+    'spark': 'Databricks',
+    'sparksql': 'Databricks',
+    'spark sql': 'Databricks',
+    'delta': 'Databricks',
 };
 
 const DIALECTS_BY_LOWERCASE = new Map<string, string>(
@@ -56,4 +60,16 @@ export function shouldSyncRuntimeDefaultDialect(
     }
 
     return !autoDetectDialect || previousDefaultDialect !== requestedDefaultDialect;
+}
+
+/**
+ * node-sql-parser grammar used for a dialect. Oracle, Teradata and Databricks
+ * have no grammar of their own and parse through a close relative after their
+ * compatibility rewrites.
+ */
+export function getParserGrammar(dialect: string): string {
+    if (dialect === 'Oracle') { return 'PostgreSQL'; }
+    if (dialect === 'Teradata') { return 'MySQL'; }
+    if (dialect === 'Databricks') { return 'Snowflake'; }
+    return dialect;
 }

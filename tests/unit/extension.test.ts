@@ -1,6 +1,7 @@
 import { readFileSync } from 'fs';
 import { join } from 'path';
 import { normalizeDialect } from '../../src/extension';
+import { hasExecutableSql } from '../../src/webview/parser/dialects/jinjaPreprocessor';
 
 describe('extension.ts', () => {
     describe('normalizeDialect', () => {
@@ -12,13 +13,15 @@ describe('extension.ts', () => {
             expect(normalizeDialect('PL/SQL')).toBe('Oracle');
         });
 
-        it('returns unchanged dialect for others', () => {
-            expect(normalizeDialect('MySQL')).toBe('MySQL');
-            expect(normalizeDialect('PostgreSQL')).toBe('PostgreSQL');
-            expect(normalizeDialect('TransactSQL')).toBe('TransactSQL');
-            expect(normalizeDialect('Oracle')).toBe('Oracle');
-            expect(normalizeDialect('BigQuery')).toBe('BigQuery');
-            expect(normalizeDialect('Snowflake')).toBe('Snowflake');
+        it.each([
+            'MySQL', 'PostgreSQL', 'Snowflake', 'BigQuery', 'Redshift', 'Hive', 'SQLite',
+            'TransactSQL', 'Oracle', 'Teradata', 'Athena', 'Trino', 'MariaDB',
+        ])('returns %s unchanged', (dialect) => {
+            expect(normalizeDialect(dialect)).toBe(dialect);
+        });
+
+        it('maps Presto to Trino', () => {
+            expect(normalizeDialect('Presto')).toBe('Trino');
         });
 
         it('matches known dialects and aliases case-insensitively', () => {
@@ -30,6 +33,7 @@ describe('extension.ts', () => {
 
         it('falls back to MySQL for empty or unknown values', () => {
             expect(normalizeDialect('')).toBe('MySQL');
+            expect(normalizeDialect('   ')).toBe('MySQL');
             expect(normalizeDialect('NotADialect')).toBe('MySQL');
             expect(normalizeDialect(undefined as unknown as string)).toBe('MySQL');
         });
@@ -85,14 +89,27 @@ describe('extension isSqlLikeDocument logic', () => {
     });
 });
 
-describe('extension hasExecutableSql logic', () => {
-    const source = readFileSync(join(__dirname, '../../src/extension.ts'), 'utf8');
+describe('hasExecutableSql', () => {
+    it.each([
+        ['', false],
+        ['   \n\t', false],
+        ['-- only a comment', false],
+        ['/* block */ -- and line', false],
+        ['{# jinja comment #}', false],
+        ['SELECT 1', true],
+        ['-- note\nSELECT 1', true],
+        ["{{ config(materialized='table') }} SELECT id FROM t", true],
+    ])('%p -> %p', (sql, expected) => {
+        expect(hasExecutableSql(sql)).toBe(expected);
+    });
 
-    it('preprocesses Jinja and strips comments before checking for executable SQL', () => {
-        expect(source).toContain("from './webview/parser/dialects/jinjaPreprocessor'");
-        expect(source).toContain('const { rewritten } = preprocessJinjaTemplates(sql);');
-        expect(source).toContain('stripSqlComments(rewritten, { preserveHashTempIdentifiers: false })');
-        expect(source).toContain('.trim().length > 0');
+    it('is shared by the extension host and the SQL Flow webview', () => {
+        const extension = readFileSync(join(__dirname, '../../src/extension.ts'), 'utf8');
+        const webview = readFileSync(join(__dirname, '../../src/webview/index.ts'), 'utf8');
+        expect(extension).toContain("import { hasExecutableSql } from './webview/parser/dialects/jinjaPreprocessor';");
+        expect(webview).toContain("import { hasExecutableSql } from './parser/dialects/jinjaPreprocessor';");
+        expect(extension).not.toContain('function hasExecutableSql(');
+        expect(webview).not.toContain('function hasExecutableSql(');
     });
 });
 

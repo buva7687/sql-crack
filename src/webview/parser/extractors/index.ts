@@ -1,8 +1,7 @@
 // Re-export all extractors
-export { getAstString, formatExpressionFromAst, extractColumns, extractColumnInfos } from './columns';
-export { extractConditions, formatConditionRecursive, formatCondition } from './conditions';
+export { getAstString, extractColumns, extractColumnInfos } from './columns';
+export { extractConditions, formatCondition } from './conditions';
 export {
-    extractWindowFunctions,
     extractWindowFunctionDetails,
     extractAggregateFunctionDetails,
     extractCaseStatementDetails
@@ -11,6 +10,7 @@ export {
     getTableName,
     getCteNameKey,
     getFromItemIdentity,
+    getFromItemDetails,
     getNormalizedFromAlias,
     getFromItemDisplayName,
     getFromItemLookupKey,

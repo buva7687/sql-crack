@@ -101,7 +101,25 @@ describe('extractQueryLabel', () => {
             .toBe('SELECT orders');
     });
 
+    it('labels Databricks and Spark write statements by their target', () => {
+        expect(extractQueryLabel('CREATE OR REFRESH STREAMING TABLE bronze AS SELECT 1')).toBe('CREATE bronze');
+        expect(extractQueryLabel('CREATE OR REFRESH MATERIALIZED VIEW daily AS SELECT 1')).toBe('CREATE daily');
+        expect(extractQueryLabel('CREATE EXTERNAL TABLE ext (id INT)')).toBe('CREATE ext');
+        expect(extractQueryLabel('INSERT OVERWRITE TABLE gold SELECT 1')).toBe('INSERT gold');
+        expect(extractQueryLabel('INSERT INTO TABLE gold SELECT 1')).toBe('INSERT gold');
+        expect(extractQueryLabel("INSERT OVERWRITE LOCAL DIRECTORY '/tmp/out' SELECT 1", 2)).toBe('Q3');
+        expect(extractQueryLabel('WITH recent AS (SELECT * FROM e) INSERT OVERWRITE views SELECT * FROM recent')).toBe('INSERT views');
+        expect(extractQueryLabel('WITH recent AS (SELECT * FROM e) SELECT * FROM recent')).toBe('CTE recent');
+        expect(extractQueryLabel('WITH moved AS (INSERT INTO t SELECT 1 RETURNING *) SELECT * FROM moved')).toBe('CTE moved');
+    });
+
     it('falls back when SQL is only comments', () => {
         expect(extractQueryLabel('-- just a comment', 0)).toBe('Q1');
+    });
+
+    it('ignores INSERT-looking literals while finding a WITH statement target', () => {
+        const sql = "WITH recent AS (SELECT ') INSERT INTO fake VALUES (' AS message FROM events) SELECT * FROM recent";
+        expect(extractQueryLabel(sql)).toBe('CTE recent');
+        expect(extractQueryLabel(sql.replace('SELECT * FROM recent', 'INSERT INTO real SELECT * FROM recent'))).toBe('INSERT real');
     });
 });

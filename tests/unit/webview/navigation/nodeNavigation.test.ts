@@ -48,7 +48,6 @@ function createState(overrides: Partial<ViewState> = {}): ViewState {
         currentSearchIndex: -1,
         focusModeEnabled: false,
         legendVisible: true,
-        highlightedColumnSources: [],
         isFullscreen: false,
         isDarkTheme: false,
         isHighContrast: false,
@@ -621,7 +620,6 @@ describe('nodeNavigation', () => {
                 onUpdateTransform,
                 onUpdateZoomIndicator: jest.fn(),
                 onSetFitViewScale: jest.fn(),
-                layoutSubflowNodesVertical: () => ({ width: 200, height: 120 }),
             });
 
             expect(onUpdateTransform).not.toHaveBeenCalled();
@@ -640,7 +638,6 @@ describe('nodeNavigation', () => {
                 onUpdateTransform,
                 onUpdateZoomIndicator: jest.fn(),
                 onSetFitViewScale: jest.fn(),
-                layoutSubflowNodesVertical: () => ({ width: 200, height: 120 }),
             });
 
             expect(onUpdateTransform).not.toHaveBeenCalled();
@@ -662,7 +659,6 @@ describe('nodeNavigation', () => {
                 onUpdateTransform,
                 onUpdateZoomIndicator,
                 onSetFitViewScale,
-                layoutSubflowNodesVertical: () => ({ width: 200, height: 120 }),
             });
 
             expect(state.scale).toBe(1);
@@ -688,7 +684,6 @@ describe('nodeNavigation', () => {
                 onUpdateTransform,
                 onUpdateZoomIndicator: jest.fn(),
                 onSetFitViewScale,
-                layoutSubflowNodesVertical: () => ({ width: 200, height: 120 }),
             });
 
             expect(state.scale).toBeGreaterThan(0);
@@ -714,7 +709,6 @@ describe('nodeNavigation', () => {
                 onUpdateTransform,
                 onUpdateZoomIndicator: jest.fn(),
                 onSetFitViewScale: jest.fn(),
-                layoutSubflowNodesVertical: () => ({ width: 200, height: 120 }),
             });
 
             expect(state.scale).toBeGreaterThan(0);
@@ -737,7 +731,6 @@ describe('nodeNavigation', () => {
                 onUpdateTransform: jest.fn(),
                 onUpdateZoomIndicator: jest.fn(),
                 onSetFitViewScale,
-                layoutSubflowNodesVertical: () => ({ width: 200, height: 120 }),
             });
 
             expect(state.scale).toBeGreaterThan(0);
@@ -752,7 +745,6 @@ describe('nodeNavigation', () => {
             });
             const state = createState();
             const cloudOffsets = new Map([['cte', { offsetX: -200, offsetY: 0 }]]);
-            const layoutSubflowNodesVertical = jest.fn(() => ({ width: 200, height: 120 }));
 
             fitViewFeature({
                 svg: createMockSvg(800, 600),
@@ -763,11 +755,9 @@ describe('nodeNavigation', () => {
                 onUpdateTransform: jest.fn(),
                 onUpdateZoomIndicator: jest.fn(),
                 onSetFitViewScale: jest.fn(),
-                layoutSubflowNodesVertical,
             });
 
             expect(state.scale).toBeGreaterThan(0);
-            expect(layoutSubflowNodesVertical).not.toHaveBeenCalled();
         });
 
         it('clears zoom state on fit', () => {
@@ -783,7 +773,6 @@ describe('nodeNavigation', () => {
                 onUpdateTransform: jest.fn(),
                 onUpdateZoomIndicator: jest.fn(),
                 onSetFitViewScale: jest.fn(),
-                layoutSubflowNodesVertical: () => ({ width: 200, height: 120 }),
             });
 
             expect(state.zoomedNodeId).toBeNull();

@@ -10,7 +10,6 @@
  * Uses `any` values to stay compatible with node-sql-parser's untyped output,
  * while still documenting the expected shape of each node type.
  */
-// eslint-disable-next-line @typescript-eslint/no-explicit-any
 type AstNode = Record<string, any>;
 
 /**
@@ -38,6 +37,8 @@ export type AstStatement = AstNode & {
     where?: AstExpression | null;
     table?: AstTableRef | AstTableRef[] | string;
     set?: AstSetItem[];
+    on_duplicate_update?: { set?: AstSetItem[] } | null;
+    conflict?: { action?: { expr?: { set?: AstSetItem[]; where?: AstExpression | null } } } | null;
     with?: AstCTE[];
     join?: AstTableRef[];
     groupby?: unknown;

@@ -239,15 +239,18 @@ export function getViewModeScriptFragment(): string {
             }
             updateBackButtonText();
             updateWorkspaceBreadcrumb();
-            postWorkspaceMessage({
-                command: targetView === 'lineage' ? 'switchToLineageView' : 'switchToImpactView'
-            });
+            if (targetView === 'impact') {
+                clearPersistedImpactResult();
+                postWorkspaceMessage({ command: 'switchToImpactView', resetForm: true });
+            } else {
+                postWorkspaceMessage({ command: 'switchToLineageView' });
+            }
             return true;
         }
 
-        function switchToView(view, skipMessage = false, originLabel = '', originType = '') {
+        function switchToView(view, skipMessage = false, originLabel = '', originType = '', deferImpactRequest = false) {
             if (view === currentViewMode) {
-                if (lineageDetailView && view !== 'graph' && !skipMessage) {
+                if (lineageDetailView && view !== 'graph' && !skipMessage && !deferImpactRequest) {
                     restoreWorkspaceViewRoot(view);
                 }
                 return;
@@ -404,7 +407,7 @@ export function getViewModeScriptFragment(): string {
                 if (!skipMessage) {
                     if (view === 'lineage') {
                         postWorkspaceMessage({ command: 'switchToLineageView' });
-                    } else if (view === 'impact') {
+                    } else if (view === 'impact' && !deferImpactRequest) {
                         postWorkspaceMessage({ command: 'switchToImpactView' });
                     }
                 }

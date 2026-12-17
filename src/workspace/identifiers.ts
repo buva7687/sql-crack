@@ -1,5 +1,7 @@
 // Identifier helpers for schema-aware workspace analysis
 
+import type { SchemaDefinition, TableReference } from './extraction/types';
+
 export interface IdentifierQualification {
     catalog?: string;
     nameQuoted?: boolean;
@@ -27,7 +29,7 @@ export function getIdentifierSemantics(dialect: string): Pick<
         // a path but do not change its case identity, so preserve both forms.
         return { identifierCaseFolding: 'preserve', quotedIdentifiersCaseSensitive: false };
     }
-    if (['TransactSQL', 'MySQL', 'MariaDB', 'SQLite', 'Hive', 'Athena', 'Trino', 'Teradata'].includes(dialect)) {
+    if (['TransactSQL', 'MySQL', 'MariaDB', 'SQLite', 'Hive', 'Databricks', 'Athena', 'Trino', 'Teradata'].includes(dialect)) {
         return { identifierCaseFolding: 'lower', quotedIdentifiersCaseSensitive: false };
     }
     return { identifierCaseFolding: 'lower', quotedIdentifiersCaseSensitive: true };
@@ -157,4 +159,30 @@ export function parseQualifiedKey(key: string): ParsedQualifiedKey {
         return { schema: parts[0], name: parts[1] };
     }
     return { name: parts[0] || '' };
+}
+
+export function getDefinitionKey(definition: SchemaDefinition): string {
+    return getQualifiedKey(definition.name, definition.schema, definition);
+}
+
+export function getReferenceKey(reference: TableReference): string {
+    return getQualifiedKey(reference.tableName, reference.schema, reference);
+}
+
+export function getDefinitionNameKey(definition: SchemaDefinition | undefined): string | undefined {
+    return normalizeIdentifier(
+        definition?.name,
+        definition?.nameQuoted,
+        definition?.identifierCaseFolding,
+        definition?.quotedIdentifiersCaseSensitive
+    );
+}
+
+export function getReferenceNameKey(reference: TableReference | undefined): string | undefined {
+    return normalizeIdentifier(
+        reference?.tableName,
+        reference?.nameQuoted,
+        reference?.identifierCaseFolding,
+        reference?.quotedIdentifiersCaseSensitive
+    );
 }

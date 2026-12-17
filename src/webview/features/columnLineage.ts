@@ -1,14 +1,10 @@
 import type {
     ColumnFlow,
-    ColumnLineage,
-    FlowEdge,
-    FlowNode,
     LineagePathStep,
-    ViewState,
 } from '../types';
 import { Z_INDEX } from '../../shared';
 import { getComponentUiColors, getHighContrastTextColor } from '../constants';
-import { restoreNodeBorderDasharray, restoreNodeBorderState } from '../nodeBorderState';
+import { restoreNodeBorderState } from '../nodeBorderState';
 
 export interface ColumnLineageRuntimeState {
     selectedColumnLineage: ColumnFlow | null;
@@ -619,133 +615,4 @@ export function clearLineageHighlightsFeature(options: ClearLineageHighlightsOpt
     if (detailsPanel) {
         detailsPanel.style.transform = 'translate(100%, -50%)';
     }
-}
-
-interface HighlightColumnSourcesOptions {
-    columnName: string;
-    currentColumnLineage: ColumnLineage[];
-    currentNodes: FlowNode[];
-    currentEdges: FlowEdge[];
-    mainGroup: SVGGElement | null;
-    state: ViewState;
-    edgeColors: EdgeColorTokens;
-}
-
-export function highlightColumnSourcesFeature(options: HighlightColumnSourcesOptions): void {
-    const { columnName, currentColumnLineage, currentNodes, currentEdges, mainGroup, state, edgeColors } = options;
-    if (!mainGroup) {
-        return;
-    }
-
-    const lineage = currentColumnLineage.find((candidate) =>
-        candidate.outputColumn.toLowerCase() === columnName.toLowerCase()
-    );
-
-    clearColumnHighlights(mainGroup, state, edgeColors);
-
-    if (!lineage || lineage.sources.length === 0) {
-        return;
-    }
-
-    state.highlightedColumnSources = lineage.sources.map((source) => source.nodeId).filter(Boolean);
-
-    for (const source of lineage.sources) {
-        if (!source.nodeId) {
-            continue;
-        }
-        const nodeEl = mainGroup.querySelector(`.node[data-id="${source.nodeId}"]`);
-        if (nodeEl) {
-            const rect = nodeEl.querySelector('.node-rect');
-            if (rect) {
-                rect.setAttribute('stroke', edgeColors.columnLineage);
-                rect.setAttribute('stroke-width', '3');
-                rect.setAttribute('stroke-dasharray', '5,3');
-            }
-            nodeEl.classList.add('column-source-highlight');
-        }
-    }
-
-    highlightPathToSelect(mainGroup, currentNodes, currentEdges, state.highlightedColumnSources, edgeColors.columnLineage);
-}
-
-function highlightPathToSelect(
-    mainGroup: SVGGElement,
-    currentNodes: FlowNode[],
-    currentEdges: FlowEdge[],
-    sourceNodeIds: string[],
-    strokeColor: string
-): void {
-    if (sourceNodeIds.length === 0) {
-        return;
-    }
-
-    const selectNode = currentNodes.find((node) => node.type === 'select');
-    if (!selectNode) {
-        return;
-    }
-
-    const pathNodeIds = new Set<string>(sourceNodeIds);
-    for (const sourceId of sourceNodeIds) {
-        const visited = new Set<string>([sourceId]);
-        findPath(sourceId, selectNode.id, currentEdges, visited, pathNodeIds);
-    }
-
-    mainGroup.querySelectorAll('.edge').forEach((edgeEl) => {
-        const source = edgeEl.getAttribute('data-source');
-        const target = edgeEl.getAttribute('data-target');
-        if (source && target && pathNodeIds.has(source) && pathNodeIds.has(target)) {
-            edgeEl.setAttribute('stroke', strokeColor);
-            edgeEl.setAttribute('stroke-width', '3');
-            edgeEl.setAttribute('stroke-dasharray', '5,3');
-        }
-    });
-}
-
-function findPath(
-    fromId: string,
-    toId: string,
-    edges: FlowEdge[],
-    visited: Set<string>,
-    pathNodeIds: Set<string>
-): boolean {
-    if (fromId === toId) {
-        pathNodeIds.add(fromId);
-        return true;
-    }
-    for (const edge of edges) {
-        if (edge.source === fromId && !visited.has(edge.target)) {
-            visited.add(edge.target);
-            if (findPath(edge.target, toId, edges, visited, pathNodeIds)) {
-                pathNodeIds.add(fromId);
-                return true;
-            }
-            visited.delete(edge.target);
-        }
-    }
-    return false;
-}
-
-function clearColumnHighlights(mainGroup: SVGGElement, state: ViewState, edgeColors: EdgeColorTokens): void {
-    state.highlightedColumnSources = [];
-
-    mainGroup.querySelectorAll('.column-source-highlight').forEach((nodeEl) => {
-        nodeEl.classList.remove('column-source-highlight');
-        const rect = nodeEl.querySelector('.node-rect');
-        if (!rect) {
-            return;
-        }
-        rect.removeAttribute('stroke-dasharray');
-        if (state.selectedNodeId !== nodeEl.getAttribute('data-id')) {
-            restoreNodeBorderState(rect as SVGRectElement);
-        } else {
-            restoreNodeBorderDasharray(rect as SVGRectElement);
-        }
-    });
-
-    mainGroup.querySelectorAll('.edge').forEach((edgeEl) => {
-        edgeEl.setAttribute('stroke', edgeColors.default);
-        edgeEl.setAttribute('stroke-width', '2');
-        edgeEl.removeAttribute('stroke-dasharray');
-        edgeEl.setAttribute('marker-end', 'url(#arrowhead)');
-    });
 }

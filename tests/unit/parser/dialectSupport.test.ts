@@ -12,7 +12,7 @@
 import { readFileSync } from 'fs';
 import { Parser } from 'node-sql-parser';
 import { join } from 'path';
-import { parseSql, parseSqlBatch, preprocessPostgresSyntax, preprocessOracleSyntax, stripFilterClauses } from '../../../src/webview/sqlParser';
+import { parseSql, parseSqlBatch, preprocessPostgresSyntax, stripFilterClauses } from '../../../src/webview/sqlParser';
 import { rewriteUnsupportedPostgresWindowFunctionsForCompatibility } from '../../../src/webview/parser/dialects/preprocessing';
 import { getSessionCommandInfo } from '../../../src/webview/parser/statements/ddl';
 
@@ -979,43 +979,6 @@ describe('Dialect Support', () => {
       expect(result.nodes.length).toBeGreaterThan(0);
       expect(result.stats.ctes).toBeGreaterThanOrEqual(1);
       expect(result.hints.some(h => h.message.includes('Oracle-specific syntax'))).toBe(true);
-    });
-
-    describe('preprocessOracleSyntax', () => {
-      it('removes (+) outer join operator', () => {
-        const result = preprocessOracleSyntax(
-          'SELECT * FROM a, b WHERE a.id = b.id(+)',
-          'Oracle'
-        );
-        expect(result).not.toBeNull();
-        expect(result).not.toContain('(+)');
-      });
-
-      it('rewrites MINUS to EXCEPT', () => {
-        const result = preprocessOracleSyntax(
-          'SELECT id FROM a MINUS SELECT id FROM b',
-          'Oracle'
-        );
-        expect(result).not.toBeNull();
-        expect(result).toContain('EXCEPT');
-        expect(result).not.toMatch(/\bMINUS\b/);
-      });
-
-      it('returns null for non-Oracle dialect', () => {
-        const result = preprocessOracleSyntax(
-          'SELECT * FROM a WHERE a.id = b.id(+)',
-          'MySQL'
-        );
-        expect(result).toBeNull();
-      });
-
-      it('returns null when no rewrites needed', () => {
-        const result = preprocessOracleSyntax(
-          'SELECT id, name FROM employees WHERE active = 1',
-          'Oracle'
-        );
-        expect(result).toBeNull();
-      });
     });
 
     it('parses PIVOT query after preprocessing', () => {

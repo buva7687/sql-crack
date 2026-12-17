@@ -8,16 +8,12 @@ const readSource = (relativePath: string): string =>
 
 describe('shared color token dedup', () => {
     beforeEach(() => setHighContrastMode(false));
-    it('sources workspace accent colors and ui theme surfaces from shared theme tokens', () => {
+    it('sources workspace accent colors from shared theme tokens', () => {
         const themeSource = readSource('src/shared/theme.ts');
 
-        expect(themeSource).toContain("import { UI_SURFACE, WORKSPACE_ACCENT_COLORS } from './themeTokens';");
+        expect(themeSource).toContain("import { WORKSPACE_ACCENT_COLORS } from './themeTokens';");
         expect(themeSource).toContain('...WORKSPACE_ACCENT_COLORS.light,');
         expect(themeSource).toContain('...WORKSPACE_ACCENT_COLORS.dark,');
-        expect(themeSource).toContain('background: UI_SURFACE.dark.background,');
-        expect(themeSource).toContain('textMuted: UI_SURFACE.dark.textMuted,');
-        expect(themeSource).toContain('background: UI_SURFACE.light.background,');
-        expect(themeSource).toContain('textMuted: UI_SURFACE.light.textMuted,');
     });
 
     it('reuses shared node surface and ui surface tokens in webview colors', () => {

@@ -1,7 +1,7 @@
 // Column lineage extraction
 
 import { FlowNode, FlowEdge, ColumnLineage, SqlDialect } from '../../types';
-import { getAstIdentifier, getColumnQualifier, getRelationIdentifiers, getSqlIdentifierKey, getSetOperationTree, type SetOperationTree } from '../../../shared';
+import { getAstIdentifier, getColumnQualifier, getRelationIdentifiers, getSqlIdentifierKey, getSetOperationTree, isLambdaParameterRef, type SetOperationTree } from '../../../shared';
 import { getSelectSourceScope, getIncomingEdgeMap } from './sourceScope';
 
 import { getAstString, getNormalizedFromAlias, getTableName } from '../extractors';
@@ -115,6 +115,12 @@ export function extractSourcesFromExpr(
     dialect: SqlDialect = 'MySQL'
 ): void {
     if (!expr) {return;}
+    // `x` in `transform(items, x -> x.price)` is a lambda parameter, not a column.
+    if (isLambdaParameterRef(expr)) {return;}
+    if (expr.type === 'lambda') {
+        extractSourcesFromExpr(expr.expr, sources, tableAliasMap, tableNodes, dialect);
+        return;
+    }
 
     // Direct column reference
     if (expr.type === 'column_ref' || expr.column) {

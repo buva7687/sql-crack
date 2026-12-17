@@ -1,17 +1,24 @@
 // Lineage Builder - Build lineage graph from workspace index
 
 import * as fs from 'fs';
-import { astifySql } from '../../shared';
 import { logger } from '../../logger';
-import { getStatementRelations } from '../statementRelations';
+import { getStatementRelations, isQueryBackedTable } from '../statementRelations';
 import {
     WorkspaceIndex,
     SchemaDefinition,
-    FileAnalysis,
-    TableReference
+    FileAnalysis
 } from '../types';
-import { ColumnInfo, ColumnReference, QueryAnalysis, Transformation } from '../extraction/types';
-import { escapeKeyComponent, getColumnKey, getDisplayName, getQualifiedKey, parseQualifiedKey, getIdentifierSemantics } from '../identifiers';
+import { ColumnInfo, ColumnReference, IndexedQueryAnalysis, Transformation } from '../extraction/types';
+import {
+    escapeKeyComponent,
+    getColumnKey,
+    getDefinitionKey,
+    getDisplayName,
+    getQualifiedKey,
+    getReferenceKey,
+    parseQualifiedKey,
+    getIdentifierSemantics,
+} from '../identifiers';
 import {
     dialectSupportsBackslashEscapes,
     dialectSupportsHashComments,
@@ -19,6 +26,7 @@ import {
     quotedStringAllowsBackslashEscapes,
 } from '../../shared/stringUtils';
 import { buildSegmentStarts, countStartsAtOrBefore } from '../../shared/textOffsets';
+import { createColumnFlowIndex, traceColumnFlow, ColumnFlowIndex } from './columnFlow';
 import {
     LineageNode,
     LineageEdge,
@@ -27,21 +35,7 @@ import {
     ColumnLineageEdge
 } from './types';
 
-type NodeSqlParserInstance = {
-    astify: (sql: string, options?: { database?: string }) => any;
-};
-type NodeSqlParserCtor = new () => NodeSqlParserInstance;
-
-let cachedSqlParserCtor: NodeSqlParserCtor | null | undefined;
 const MAX_PRELOAD_CONCURRENCY = 20;
-
-function getDefinitionKey(definition: SchemaDefinition): string {
-    return getQualifiedKey(definition.name, definition.schema, definition);
-}
-
-function getReferenceKey(reference: TableReference): string {
-    return getQualifiedKey(reference.tableName, reference.schema, reference);
-}
 
 /**
  * Dialect lexing rules for the lineage builder's SQL scanning. Without a
@@ -216,94 +210,45 @@ function findCteDeclarations(
     maskedSql = maskSqlCommentsPreservingPositions(sql)
 ): Array<{ name: string; index: number }> {
     const declarations: Array<{ name: string; index: number }> = [];
-    const withPattern = /\b(WITH\s+(?:RECURSIVE\s+)?)(\w+)\s+AS\s*\(/gi;
-    let match: RegExpExecArray | null;
-
-    while ((match = withPattern.exec(maskedSql)) !== null) {
-        let cteName = match[2];
-        let nameIndex = match.index + match[1].length;
-        let openingIndex = match.index + match[0].lastIndexOf('(');
-
-        while (cteName) {
-            declarations.push({ name: cteName, index: nameIndex });
-
-            const closingIndex = findMatchingSqlParenthesis(maskedSql, openingIndex);
-            if (closingIndex < 0) {
-                break;
+    const withPattern = /\bWITH\b/gi;
+    const identifier = /"(?:[^"]|"")*"|`(?:[^`]|``)*`|\[(?:[^\]]|\]\])*\]|[\p{L}_][\p{L}\p{N}_$]*/uy;
+    const skipSpace = (start: number): number => {
+        let cursor = start;
+        // The structural view masks quoted names too. Stop at their opener
+        // and read the delimited identifier from the original SQL.
+        while (cursor < maskedSql.length && /\s/.test(maskedSql[cursor])
+            && !['"', '`', '[', "'"].includes(sql[cursor])) { cursor++; }
+        return cursor;
+    };
+    for (const match of maskedSql.matchAll(withPattern)) {
+        let cursor = skipSpace(match.index + match[0].length);
+        const recursive = /^RECURSIVE\b/i.exec(maskedSql.slice(cursor));
+        if (recursive) { cursor = skipSpace(cursor + recursive[0].length); }
+        for (;;) {
+            identifier.lastIndex = cursor;
+            const name = identifier.exec(sql);
+            if (!name) { break; }
+            const nameIndex = cursor;
+            const raw = name[0];
+            cursor = skipSpace(cursor + raw.length);
+            if (maskedSql[cursor] === '(') {
+                const columnsEnd = findMatchingSqlParenthesis(maskedSql, cursor);
+                if (columnsEnd < 0) { break; }
+                cursor = skipSpace(columnsEnd + 1);
             }
-
-            let nextIndex = closingIndex + 1;
-            while (nextIndex < maskedSql.length && /\s/.test(maskedSql[nextIndex])) {
-                nextIndex++;
-            }
-            if (maskedSql[nextIndex] !== ',') {
-                break;
-            }
-
-            nextIndex++;
-            while (nextIndex < maskedSql.length && /\s/.test(maskedSql[nextIndex])) {
-                nextIndex++;
-            }
-
-            const nextCteMatch = /^(\w+)\s+AS\s*\(/i.exec(maskedSql.slice(nextIndex));
-            if (!nextCteMatch) {
-                break;
-            }
-
-            cteName = nextCteMatch[1];
-            nameIndex = nextIndex;
-            openingIndex = nextIndex + nextCteMatch[0].lastIndexOf('(');
+            const body = /^AS\b\s*(?:(?:NOT\s+)?MATERIALIZED\s*)?\(/i.exec(maskedSql.slice(cursor));
+            if (!body) { break; }
+            const value = /^["`\[]/.test(raw)
+                ? raw.slice(1, -1).replace(/""/g, '"').replace(/``/g, '`').replace(/\]\]/g, ']') : raw;
+            declarations.push({ name: value, index: nameIndex });
+            const end = findMatchingSqlParenthesis(maskedSql, cursor + body[0].length - 1);
+            if (end < 0) { break; }
+            cursor = skipSpace(end + 1);
+            if (maskedSql[cursor] !== ',') { break; }
+            cursor = skipSpace(cursor + 1);
         }
     }
-
     return declarations;
-}
-
-const CTE_PARSE_DIALECTS = ['postgresql', 'mysql', 'transactsql', 'snowflake', 'bigquery'];
-
-/**
- * Top-level `;`-delimited statement ranges of comment-masked SQL. Semicolons
- * inside quoted strings, quoted identifiers, and dollar-quoted bodies do not
- * split statements.
- */
-function splitTopLevelStatementRanges(maskedSql: string): Array<{ start: number; end: number }> {
-    const ranges: Array<{ start: number; end: number }> = [];
-    let start = 0;
-    for (let index = 0; index < maskedSql.length; index++) {
-        const char = maskedSql[index];
-        const dollarQuotedEnd = skipDollarQuotedSqlToken(maskedSql, index);
-        if (dollarQuotedEnd !== null) {
-            index = dollarQuotedEnd - 1;
-            continue;
-        }
-        if (char === "'" || char === '"' || char === '`' || char === '[') {
-            index = skipQuotedSqlToken(maskedSql, index) - 1;
-            continue;
-        }
-        if (char === ';') {
-            ranges.push({ start, end: index });
-            start = index + 1;
-        }
-    }
-    if (start < maskedSql.length) {
-        ranges.push({ start, end: maskedSql.length });
-    }
-    return ranges;
-}
-
-function getNodeSqlParserCtor(): NodeSqlParserCtor | null {
-    if (cachedSqlParserCtor !== undefined) {
-        return cachedSqlParserCtor;
-    }
-    try {
-        const moduleRef = require('node-sql-parser') as Record<string, unknown>;
-        const parserCtor = moduleRef?.['Parser'];
-        cachedSqlParserCtor = typeof parserCtor === 'function' ? (parserCtor as NodeSqlParserCtor) : null;
-    } catch (error) {
-        cachedSqlParserCtor = null;
-        logger.debug('[LineageBuilder] node-sql-parser unavailable; CTE extraction will use regex fallback.');
-    }
-    return cachedSqlParserCtor;
 }
 
 export interface LineageBuilderOptions {
@@ -327,11 +272,12 @@ export class LineageBuilder implements LineageGraph {
     private edgesById = new Map<string, LineageEdge>();
     private definitionColumnsByNodeId = new Map<string, ColumnInfo[]>();
     private columnEdgeIds = new Set<string>();
+    private columnFlowIndex?: ColumnFlowIndex;
     private incomingEdgesByNodeId: Map<string, LineageEdge[]> = new Map();
     private outgoingEdgesByNodeId: Map<string, LineageEdge[]> = new Map();
     private columnNodesByParentId: Map<string, LineageNode[]> = new Map();
-    private queryCteScopes = new WeakMap<QueryAnalysis, Map<string, string>>();
-    private queryProjections = new WeakMap<QueryAnalysis, Map<string | number, Transformation | null>>();
+    private queryCteScopes = new WeakMap<IndexedQueryAnalysis, Map<string, string>>();
+    private queryProjections = new WeakMap<IndexedQueryAnalysis, Map<string | number, Transformation | null>>();
     private options: LineageBuilderOptions;
     private readonly sqlLexRules: SqlLexRules;
 
@@ -359,6 +305,7 @@ export class LineageBuilder implements LineageGraph {
         this.edgesById.clear();
         this.definitionColumnsByNodeId.clear();
         this.columnEdgeIds.clear();
+        this.columnFlowIndex = undefined;
         this.incomingEdgesByNodeId.clear();
         this.outgoingEdgesByNodeId.clear();
         this.columnNodesByParentId.clear();
@@ -418,7 +365,7 @@ export class LineageBuilder implements LineageGraph {
         return this;
     }
 
-    private registerQueryCtes(query: QueryAnalysis, filePath: string, scopePath: string, inherited: Map<string, string>): void {
+    private registerQueryCtes(query: IndexedQueryAnalysis, filePath: string, scopePath: string, inherited: Map<string, string>): void {
         const scope = new Map(inherited);
         const dialect = this.options.dialect || 'MySQL';
         const semantics = getIdentifierSemantics(dialect);
@@ -648,9 +595,7 @@ export class LineageBuilder implements LineageGraph {
         for (const def of analysis.definitions) {
             const tableKey = getDefinitionKey(def);
             const isView = def.type === 'view';
-            const isCtas = def.type === 'table'
-                && def.sql
-                && (/\bAS\s+(?:SELECT|\()/i.test(def.sql) || /^\s*(?:WITH[\s\S]+?)?SELECT[\s\S]+?\bINTO\b/i.test(def.sql));
+            const isCtas = isQueryBackedTable(def);
 
             if (!isView && !isCtas) {continue;}
 
@@ -780,7 +725,7 @@ export class LineageBuilder implements LineageGraph {
         }
     }
 
-    private addCteColumnEdges(filePath: string, query: QueryAnalysis): void {
+    private addCteColumnEdges(filePath: string, query: IndexedQueryAnalysis): void {
         for (const cte of query.ctes || []) {
             const key = cte.canonicalKey || getQualifiedKey(cte.name, undefined, {
                 ...getIdentifierSemantics(this.options.dialect || 'MySQL'), nameQuoted: cte.nameQuoted,
@@ -803,7 +748,7 @@ export class LineageBuilder implements LineageGraph {
 
     private addQueryColumnEdges(
         filePath: string,
-        query: QueryAnalysis,
+        query: IndexedQueryAnalysis,
         defaultTargetTableId: string,
         destinationColumns?: readonly ColumnInfo[]
     ): void {
@@ -852,7 +797,7 @@ export class LineageBuilder implements LineageGraph {
         }
     }
 
-    private *resolveQueryColumnSources(query: QueryAnalysis, columns: readonly ColumnReference[]): Iterable<{
+    private *resolveQueryColumnSources(query: IndexedQueryAnalysis, columns: readonly ColumnReference[]): Iterable<{
         sourceTableId: string; column: ColumnReference;
     }> {
         const semantics = getIdentifierSemantics(this.options.dialect || 'MySQL');
@@ -880,7 +825,7 @@ export class LineageBuilder implements LineageGraph {
         }
     }
 
-    private getQueryProjection(query: QueryAnalysis, key: string | number): Transformation | null | undefined {
+    private getQueryProjection(query: IndexedQueryAnalysis, key: string | number): Transformation | null | undefined {
         let projections = this.queryProjections.get(query);
         if (!projections) {
             projections = new Map();
@@ -902,11 +847,11 @@ export class LineageBuilder implements LineageGraph {
      * Determines where the query's output columns flow to
      */
     private resolveTargetTableId(
-        query: QueryAnalysis,
+        query: IndexedQueryAnalysis,
         queryIndex: number,
         analysis: FileAnalysis
     ): string | null {
-        // 1. Check statement type from QueryAnalysis
+        // 1. Check statement type from IndexedQueryAnalysis
         const statementType = query.statementType;
         const statementIndex = typeof query.statementIndex === 'number'
             ? query.statementIndex
@@ -1115,74 +1060,31 @@ export class LineageBuilder implements LineageGraph {
         return this.outgoingEdgesByNodeId.get(nodeId) || [];
     }
 
-    private collectIncomingEdges(nodeIds: Set<string>): LineageEdge[] {
-        const collected: LineageEdge[] = [];
-        for (const nodeId of nodeIds) {
-            collected.push(...this.getIncomingEdges(nodeId));
-        }
-        return collected;
-    }
-
-    private collectOutgoingEdges(nodeIds: Set<string>): LineageEdge[] {
-        const collected: LineageEdge[] = [];
-        for (const nodeId of nodeIds) {
-            collected.push(...this.getOutgoingEdges(nodeId));
-        }
-        return collected;
-    }
-
     private collectDirectionalNodes(nodeId: string, direction: 'upstream' | 'downstream', depth: number): LineageNode[] {
-        type TraversalFrame = {
-            currentId: string;
-            currentDepth: number;
-            edges: LineageEdge[];
-            nextEdgeIndex: number;
-            entered: boolean;
-        };
-
         const visited = new Set<string>([nodeId]);
         const result: LineageNode[] = [];
-        const frames: TraversalFrame[] = [{
+        const queue = [{
             currentId: nodeId,
             currentDepth: 0,
-            edges: [],
-            nextEdgeIndex: 0,
-            entered: false
         }];
 
-        while (frames.length > 0) {
-            const frame = frames[frames.length - 1];
-
-            if (!frame.entered) {
-                if (depth !== -1 && frame.currentDepth >= depth) {
-                    frames.pop();
-                    continue;
-                }
-                frame.edges = direction === 'upstream'
-                    ? this.getIncomingEdges(frame.currentId)
-                    : this.getOutgoingEdges(frame.currentId);
-                frame.entered = true;
-            }
-
-            if (frame.nextEdgeIndex >= frame.edges.length) {
-                frames.pop();
-                continue;
-            }
-
-            const edge = frame.edges[frame.nextEdgeIndex];
-            frame.nextEdgeIndex++;
-
-            const nextId = direction === 'upstream' ? edge.sourceId : edge.targetId;
-            const nextNode = this.nodes.get(nextId);
-            if (nextNode && !visited.has(nextNode.id)) {
+        // Breadth-first traversal discovers each node at its shortest distance.
+        // A longer route must not consume the depth budget before a shortcut.
+        for (let index = 0; index < queue.length; index++) {
+            const { currentId, currentDepth } = queue[index];
+            if (depth !== -1 && currentDepth >= depth) { continue; }
+            const edges = direction === 'upstream'
+                ? this.getIncomingEdges(currentId)
+                : this.getOutgoingEdges(currentId);
+            for (const edge of edges) {
+                const nextId = direction === 'upstream' ? edge.sourceId : edge.targetId;
+                const nextNode = this.nodes.get(nextId);
+                if (!nextNode || visited.has(nextNode.id)) { continue; }
                 visited.add(nextNode.id);
                 result.push(nextNode);
-                frames.push({
+                queue.push({
                     currentId: nextNode.id,
-                    currentDepth: frame.currentDepth + 1,
-                    edges: [],
-                    nextEdgeIndex: 0,
-                    entered: false
+                    currentDepth: currentDepth + 1,
                 });
             }
         }
@@ -1214,28 +1116,12 @@ export class LineageBuilder implements LineageGraph {
 
         if (!columnNode) {return [];}
 
-        // Get upstream lineage
-        const upstreamNodes = this.getUpstream(columnId, -1);
-        const upstreamNodeIds = new Set<string>([columnId, ...upstreamNodes.map(node => node.id)]);
-        const upstreamEdges = this.collectIncomingEdges(upstreamNodeIds);
-
-        // Get downstream lineage
-        const downstreamNodes = this.getDownstream(columnId, -1);
-        const downstreamNodeIds = new Set<string>([columnId, ...downstreamNodes.map(node => node.id)]);
-        const downstreamEdges = this.collectOutgoingEdges(downstreamNodeIds);
-
-        return [
-            {
-                nodes: [columnNode, ...upstreamNodes],
-                edges: upstreamEdges,
-                depth: upstreamNodes.length
-            },
-            {
-                nodes: [columnNode, ...downstreamNodes],
-                edges: downstreamEdges,
-                depth: downstreamNodes.length
-            }
-        ];
+        const graph = { nodes: this.nodes, edges: this.edges, columnEdges: this.columnEdges };
+        const index = this.columnFlowIndex ??= createColumnFlowIndex(graph);
+        return (['upstream', 'downstream'] as const).map(direction => {
+            const { nodes, edges, depth } = traceColumnFlow(graph, columnId, direction, index);
+            return { nodes: [columnNode, ...nodes], edges, depth };
+        });
     }
 
     /**
@@ -1317,91 +1203,10 @@ export class LineageBuilder implements LineageGraph {
         const maskedSql = maskSqlCommentsPreservingPositions(sql, this.sqlLexRules);
         const declarations = findCteDeclarations(sql, maskedSql);
         const lineStarts = buildSegmentStarts(sql, '\n');
-        const ParserCtor = getNodeSqlParserCtor();
-        if (!ParserCtor) {
-            this.extractCTEsWithRegex(sql, filePath, cteNames, declarations, lineStarts);
-            return;
-        }
-
-        const parser = new ParserCtor();
-        const cteLineNumbers = new Map<string, number>();
-        for (const declaration of declarations) {
-            const cteKey = declaration.name.toLowerCase();
-            if (!cteLineNumbers.has(cteKey)) {
-                cteLineNumbers.set(cteKey, countStartsAtOrBefore(lineStarts, declaration.index));
-            }
-        }
-
-        // Parse one statement at a time, and only statements that can carry a
-        // WITH clause. A whole-file astify is quadratic in node-sql-parser and
-        // one unparseable statement used to make every dialect attempt fail
-        // after re-parsing everything before it.
-        let failedStatements = 0;
-        for (const range of splitTopLevelStatementRanges(maskedSql)) {
-            if (!/\bWITH\b/i.test(maskedSql.slice(range.start, range.end))) {
-                continue;
-            }
-            const statementSql = sql.slice(range.start, range.end);
-            let parsedSuccessfully = false;
-            for (const dialect of CTE_PARSE_DIALECTS) {
-                try {
-                    const ast = astifySql(parser, statementSql, dialect);
-                    const statements = Array.isArray(ast) ? ast : [ast];
-                    for (const stmt of statements) {
-                        const localNames = new Map<string, {name: string; filePath: string; lineNumber: number}>();
-                        this.collectAstCteNames(stmt, filePath, localNames, cteLineNumbers);
-                        for (const [name, cte] of localNames) {
-                            const declaration = declarations.find(item => item.index >= range.start && item.index < range.end && item.name.toLowerCase() === name);
-                            const offset = declaration?.index ?? range.start;
-                            cteNames.set(`${offset}:${name}`, {...cte, lineNumber: countStartsAtOrBefore(lineStarts, offset)});
-                        }
-                    }
-                    parsedSuccessfully = true;
-                    break;
-                } catch {
-                    // Try next dialect
-                }
-            }
-            if (!parsedSuccessfully) {
-                failedStatements++;
-            }
-        }
-
-        if (failedStatements > 0) {
-            logger.debug(`[LineageBuilder] CTE parsing failed for ${failedStatements} statement(s) in ${filePath}; using regex fallback.`);
-        }
-
-        // Fallback to regex extraction
+        // Worker results normally provide CTEs. Legacy/fallback entries only
+        // need declaration names here; never run an unbounded SQL grammar on
+        // the extension host, even when the source is malformed.
         this.extractCTEsWithRegex(sql, filePath, cteNames, declarations, lineStarts);
-    }
-
-    private collectAstCteNames(
-        stmt: { type?: string; with?: unknown } | null | undefined,
-        filePath: string,
-        cteNames: Map<string, { name: string; filePath: string; lineNumber: number }>,
-        cteLineNumbers: Map<string, number>
-    ): void {
-        if (!stmt || typeof stmt.type !== 'string') {
-            return;
-        }
-        // Check for WITH clause in SELECT statements
-        if (stmt.type.toLowerCase() !== 'select' || !stmt.with) {
-            return;
-        }
-        const withClause = Array.isArray(stmt.with) ? stmt.with : [stmt.with];
-        for (const cte of withClause) {
-            const cteName = cte?.name?.value || cte?.name;
-            if (cteName && typeof cteName === 'string') {
-                const cteKey = cteName.toLowerCase();
-                if (!cteNames.has(cteKey)) {
-                    cteNames.set(cteKey, {
-                        name: cteName,
-                        filePath: filePath,
-                        lineNumber: cteLineNumbers.get(cteKey) ?? 1
-                    });
-                }
-            }
-        }
     }
 
     /**

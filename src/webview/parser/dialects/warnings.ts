@@ -56,7 +56,8 @@ export function detectDialectSpecificSyntax(context: ParserContext, sql: string,
 
     const hasSnowflakePathOperator = syntax.hasSnowflakePathOperator;
     const hasFlatten = syntax.hasFlatten;
-    if ((hasSnowflakePathOperator || hasFlatten) && currentDialect !== 'Snowflake') {
+    // Databricks shares the : path operator.
+    if ((hasFlatten || (hasSnowflakePathOperator && currentDialect !== 'Databricks')) && currentDialect !== 'Snowflake') {
         context.hints.push({
             type: 'warning',
             message: 'Snowflake-specific syntax detected',
@@ -73,8 +74,9 @@ export function detectDialectSpecificSyntax(context: ParserContext, sql: string,
     const hasBigQueryUnnest = syntax.hasBigQueryUnnest;
     const hasBigQueryArrayType = syntax.hasBigQueryArrayType;
     const unnestOnlyDialects: SqlDialect[] = ['BigQuery', 'PostgreSQL', 'Trino', 'Athena'];
+    // Databricks shares STRUCT(...) and ARRAY<...>.
     if ((hasBigQueryStruct || hasBigQueryArrayType || (hasBigQueryUnnest && !unnestOnlyDialects.includes(currentDialect)))
-        && currentDialect !== 'BigQuery') {
+        && currentDialect !== 'BigQuery' && currentDialect !== 'Databricks') {
         context.hints.push({
             type: 'warning',
             message: 'BigQuery-specific syntax detected',
@@ -88,7 +90,7 @@ export function detectDialectSpecificSyntax(context: ParserContext, sql: string,
     const hasPostgresInterval = syntax.hasPostgresInterval;
     const hasPostgresDollarQuotes = syntax.hasPostgresDollarQuotes;
     const hasPostgresJsonOperators = syntax.hasPostgresJsonOperators;
-    if ((hasPostgresInterval || hasPostgresDollarQuotes || hasPostgresJsonOperators)
+    if (((hasPostgresInterval && currentDialect !== 'Databricks') || hasPostgresDollarQuotes || hasPostgresJsonOperators)
         && currentDialect !== 'PostgreSQL' && currentDialect !== 'Snowflake') {
         context.hints.push({
             type: 'warning',
@@ -103,7 +105,7 @@ export function detectDialectSpecificSyntax(context: ParserContext, sql: string,
     const hasMysqlBackticks = syntax.hasMysqlBackticks;
     const hasMysqlGroupByRollup = syntax.hasMysqlGroupByRollup;
     const hasMysqlDual = syntax.hasMysqlDual;
-    if ((hasMysqlBackticks || hasMysqlGroupByRollup || hasMysqlDual)
+    if (((hasMysqlBackticks && currentDialect !== 'Databricks') || hasMysqlGroupByRollup || hasMysqlDual)
         && currentDialect !== 'MySQL' && currentDialect !== 'MariaDB') {
         context.hints.push({
             type: 'info',
@@ -120,7 +122,7 @@ export function detectDialectSpecificSyntax(context: ParserContext, sql: string,
     const hasPivot = syntax.hasPivot;
     // PIVOT is shared between T-SQL and Oracle, so only warn for T-SQL-only constructs when on Oracle
     const hasTSqlOnly = hasTSqlApply || hasTSqlTop;
-    const hasTSqlSignal = currentDialect === 'Oracle' ? hasTSqlOnly : (hasTSqlOnly || hasPivot);
+    const hasTSqlSignal = currentDialect === 'Oracle' || currentDialect === 'Databricks' ? hasTSqlOnly : (hasTSqlOnly || hasPivot);
     if (hasTSqlSignal && currentDialect !== 'TransactSQL') {
         context.hints.push({
             type: 'warning',
@@ -164,14 +166,28 @@ export function detectDialectSpecificSyntax(context: ParserContext, sql: string,
         });
     }
 
-    const hasMerge = /\bMERGE\s+INTO\b/i.test(strippedSql);
+    const hasDatabricksOnly = syntax.hasDatabricksDeltaTable || syntax.hasDatabricksZorder
+        || syntax.hasDatabricksPipelineObject || syntax.hasDatabricksFileSource || syntax.hasDatabricksCommand
+        || syntax.hasDatabricksReplaceWhere || syntax.hasDatabricksTimeTravel;
+    if (hasDatabricksOnly && currentDialect !== 'Databricks') {
+        context.hints.push({
+            type: 'warning',
+            message: 'Databricks-specific syntax detected',
+            suggestion: 'This query uses Databricks syntax (for example USING DELTA, ZORDER BY, streaming tables, read_files or time travel). Switch to the Databricks dialect for full support.',
+            category: 'best-practice',
+            severity: 'medium',
+            action: getSwitchDialectAction('Databricks'),
+        });
+    }
+
+    const hasMerge = /\bMERGE\s+(?:WITH\s+SCHEMA\s+EVOLUTION\s+)?INTO\b/i.test(strippedSql);
     if (hasMerge) {
-        const dialectsWithMerge = ['TransactSQL', 'Oracle', 'Snowflake', 'BigQuery', 'Teradata'];
+        const dialectsWithMerge = ['TransactSQL', 'Oracle', 'Snowflake', 'BigQuery', 'Teradata', 'Databricks'];
         if (!dialectsWithMerge.includes(currentDialect)) {
             context.hints.push({
                 type: 'warning',
                 message: 'MERGE statement detected',
-                suggestion: `MERGE statements are supported in TransactSQL, Oracle, Snowflake, and BigQuery dialects. Current dialect (${currentDialect}) may have limited support. Consider using dialect-specific alternatives: PostgreSQL (INSERT ... ON CONFLICT), MySQL (INSERT ... ON DUPLICATE KEY UPDATE), or SQLite (INSERT OR REPLACE/IGNORE).`,
+                suggestion: `MERGE statements are supported in TransactSQL, Oracle, Snowflake, BigQuery, Teradata, and Databricks dialects. Current dialect (${currentDialect}) may have limited support. Consider using dialect-specific alternatives: PostgreSQL (INSERT ... ON CONFLICT), MySQL (INSERT ... ON DUPLICATE KEY UPDATE), or SQLite (INSERT OR REPLACE/IGNORE).`,
                 category: 'best-practice',
                 severity: 'medium'
             });

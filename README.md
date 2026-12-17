@@ -39,7 +39,7 @@ FROM orders
 GROUP BY customer_id;
 ```
 
-Run **SQL Crack: Visualize SQL Query**, or press `Cmd/Ctrl+K`, then `Q`. Click an output column to inspect its sources. To explore dependencies between files, right-click a SQL folder in Explorer and choose **Analyze Workspace Dependencies**.
+Run **SQL Crack: Visualize SQL Query**, or press `Cmd/Ctrl+K`, then `Q`. Press `C` and click an output column to inspect its sources, or `Cmd`-click a node (`Ctrl`-click on Windows/Linux) to jump to its SQL. To explore dependencies between files, right-click a SQL folder in Explorer and choose **Analyze Workspace Dependencies**.
 
 ## Features
 
@@ -49,7 +49,7 @@ Run **SQL Crack: Visualize SQL Query**, or press `Cmd/Ctrl+K`, then `Q`. Click a
 |---------|-------------|
 | **Logical Query Flow** | Follow tables and operations through a static query diagram |
 | **Multi-Query Support** | Visualize multiple statements with tab navigation (Q1, Q2, Q3...) |
-| **Column Lineage** | Click any output column to trace its transformation path through JOINs, aggregations, and calculations |
+| **Column Lineage** | Press `C`, then click an output column in the Column Lineage panel to trace its transformation path through JOINs, aggregations, and calculations |
 | **Legend Bar (Default On)** | Bottom legend is visible on first open, dismissable, and remembers your preference |
 | **Command Palette** | Press `Alt + P` (`Option + P` on macOS) inside the webview for quick action search |
 | **CTE & Subquery Expansion** | Double-click to expand CTEs/subqueries in floating cloud panels with independent pan/zoom |
@@ -59,7 +59,7 @@ Run **SQL Crack: Visualize SQL Query**, or press `Cmd/Ctrl+K`, then `Q`. Click a
 
 > **Large graph behavior**: For SQL Flow graphs with `100+` nodes, SQL Crack automatically enables clustering to keep rendering responsive. Search and keyboard navigation follow the currently rendered graph, so collapsed clusters behave differently from a fully expanded graph.
 
-**Node Types**: Table (Blue) • Filter (Purple) • Join (Pink) • Aggregate (Amber) • Window (Fuchsia) • Sort (Green) • Limit (Cyan) • Select (Indigo) • Union/Set Op (Slate) • CTE (Purple) • Subquery (Violet) • Case (Orange) • Result (Green)
+**Node Types**: Table (Blue) • Filter (Violet) • Join (Pink) • Aggregate (Amber) • Window (Fuchsia) • Sort (Green) • Limit (Cyan) • Select (Indigo) • Union/Set Op (Orange) • CTE (Purple) • Subquery (Sky) • Case (Yellow) • Result (Emerald)
 
 **Operation Badges**: READ (Blue) • WRITE (Red) • DERIVED (Teal) • CTE (Purple) • SQ (Violet) • INSERT (Green) • UPDATE (Amber) • DELETE (Dark Red) • MERGE (Violet) • CTAS (Cyan)
 
@@ -70,7 +70,7 @@ Run **SQL Crack: Visualize SQL Query**, or press `Cmd/Ctrl+K`, then `Q`. Click a
 Analyze cross-file dependencies across your entire SQL project with three main views:
 
 #### Graph View
-Dependency graph showing file and table relationships with color-coded edges for SELECT, JOIN, INSERT, UPDATE, and DELETE operations. Includes a selection panel with upstream/downstream context, focus mode, and an index freshness badge, plus guided empty-state prompts when the graph is empty or search yields no matches.
+Dependency graph showing file and table relationships with color-coded edges for SELECT, JOIN, INSERT, UPDATE, and DELETE operations. Includes a selection panel with upstream/downstream context and trace actions, focus mode, and an index freshness badge, plus guided empty-state prompts when the graph is empty or search yields no matches.
 
 #### Lineage View
 Explore data lineage across tables, views, and CTEs with:
@@ -78,8 +78,8 @@ Explore data lineage across tables, views, and CTEs with:
 - **Legend Panel** — Collapsible reference for node types and column colors
 - **Mini-Map** — Overview panel for navigating large graphs
 - **Column Type Colors** — Primary (Gold), Numeric (Blue), Text (Green), DateTime (Purple), JSON (Teal)
-- **Focus Modes** — View upstream only (`U`), downstream only (`D`), or all connections (`A`)
-- **Trace Controls** — Trace Up/Down buttons to highlight full upstream/downstream lineage
+- **Direction Controls** — Upstream, Both, and Downstream buttons in the lineage header; right-click a node to show only its upstream or downstream
+- **Column Tracing** — Press `C` to show columns on every node, then click a column (or press `Enter` on it) to trace it across tables
 - **Table Browser** — Search and browse all tables, views, and CTEs with schema details and cross-references
 
 #### Impact Analysis
@@ -128,7 +128,7 @@ Analyze change impact (MODIFY/RENAME/DROP) with severity indicators, grouped tra
 
 ### Interactive Navigation
 
-- **Click to Navigate** — Click nodes to jump to SQL source, click edges to view JOIN/WHERE clauses
+- **Click to Navigate** — Click a node to select it; `Cmd`-click (`Ctrl`-click on Windows/Linux) to jump to its SQL in the editor. Click an edge to view its JOIN/WHERE clause and jump to it
 - **Breadcrumb Trail** — Navigate through nested CTEs with clickable breadcrumbs
 - **Search** — Find nodes by name with `Cmd/Ctrl + F`
 - **Editor Sync** — Bidirectional highlighting between editor and flow diagram
@@ -141,7 +141,7 @@ Analyze change impact (MODIFY/RENAME/DROP) with severity indicators, grouped tra
 - **Layout Picker** — Toolbar picker with SVG icons for vertical, horizontal, compact, force, and radial layouts
 - **Layout Shortcuts** — Cycle layouts with `H` or jump directly with keys `1`-`5`
 - **Auto-Refresh** — Updates automatically as you edit (configurable debounce)
-- **Export Options** — PNG, SVG, PDF, Mermaid.js, or clipboard copy from SQL Flow; the Workspace graph also exports DOT (Graphviz) and JSON
+- **Export Options** — SQL Flow exports PNG, SVG, and PDF (with preview) and Mermaid.js, and copies PNG or Mermaid to the clipboard. The Workspace graph exports PNG, SVG, Mermaid, DOT (Graphviz), and JSON; Lineage copies Markdown and Impact reports export Markdown or JSON
 - **View Modes** — Display beside editor or in a new tab
 - **Pin Visualizations** — Save snapshots as persistent tabs
 - **Fullscreen** — Press `F` for distraction-free viewing
@@ -150,7 +150,11 @@ Analyze change impact (MODIFY/RENAME/DROP) with severity indicators, grouped tra
 
 ## Supported Dialects
 
-MySQL • PostgreSQL • SQL Server • MariaDB • SQLite • Snowflake • BigQuery • Redshift • Hive • Athena • Trino • Oracle • Teradata
+MySQL • PostgreSQL • SQL Server • MariaDB • SQLite • Snowflake • BigQuery • Redshift • Hive • Athena • Trino • Oracle • Teradata • Databricks
+
+SQL Server dependency analysis includes subqueries in variable initializers and static procedure bodies. Procedure graphs describe the body's dependencies; creating a procedure does not execute its statements. Unsupported `IF`/`WHILE` control flow uses partial analysis, and dynamic SQL dependencies are not inferred.
+
+Databricks SQL parses through the Snowflake grammar after compatibility rewrites. Tables, joins and write targets are kept; storage options, sampling and time travel are left out of the graph, and time travel is listed on the table node. `MERGE` statements are mapped by a compatibility parser.
 
 ---
 
@@ -217,6 +221,7 @@ Analyze cross-file dependencies:
 | Shortcut | Action |
 |----------|--------|
 | `Cmd/Ctrl + K`, then `Q` | Open visualization |
+| `Cmd/Ctrl + Click` on a node | Jump to the node's SQL in the editor |
 | `Alt + P` | Open SQL Crack quick actions |
 | `Cmd/Ctrl + F` or `/` | Search nodes |
 | `Enter` | Next search result |
@@ -237,6 +242,8 @@ Analyze cross-file dependencies:
 | `+` / `-` | Zoom in / out |
 | `Cmd/Ctrl + Z` | Undo latest layout change |
 | `Cmd/Ctrl + Shift + Z` | Redo layout change |
+| `↑` / `↓` | Select the upstream / downstream node |
+| `←` / `→` | Cycle sibling nodes at the same depth |
 | `[` / `]` | Previous/next query |
 | `?` | Show all shortcuts |
 
@@ -245,22 +252,27 @@ Analyze cross-file dependencies:
 | Shortcut | Action |
 |----------|--------|
 | `Cmd/Ctrl + F` | Focus graph search |
+| `Alt + K` | Open Quick Find (all Workspace views) |
 | `Enter` / `Shift+Enter` while searching | Next / previous search result |
 | `Tab` / `Shift+Tab` | Select next / previous node |
 | `Arrow keys` | Select the nearest node in that direction |
 | `Enter` on a selected node | Show file tables or trace object lineage |
+| `Shift + F10` | Open actions for the selected node |
 | `Escape` | Clear search or selection |
 | `F` | Toggle focus mode (neighbors only) |
+| `U` / `D` | Trace upstream / downstream from the selected node |
+| `L` | Toggle legend |
 | `R` | Reset view (fit to screen) |
+| `?` | Show the legend and shortcuts |
 
 ### Lineage View
 
 | Shortcut | Action |
 |----------|--------|
-| `U` | Focus upstream only |
-| `D` | Focus downstream only |
-| `A` | Show all connections |
-| `C` | Toggle column lineage |
+| `C` | Show or hide columns on all nodes |
+| `L` | Toggle legend |
+| `Arrow keys` | Move between columns and trace each one |
+| `Enter` on a column | Trace that column |
 | `Scroll` | Zoom in/out |
 | `Drag` | Pan the view |
 
@@ -333,7 +345,7 @@ Files with these extensions will show the SQL Crack icon in the editor title bar
 | `sqlCrack.advanced.parseTimeoutSeconds` | `5` | Parser timeout in seconds (1-60) |
 | `sqlCrack.advanced.debugLogging` | `false` | Enable verbose SQL Crack output-channel logs |
 | `sqlCrack.advanced.workspaceUxInstrumentation` | `false` | Enable local-only Workspace Graph UX metrics in the SQL Crack output channel; no external telemetry is sent |
-| `sqlCrack.advanced.cacheTTLHours` | `24` | Workspace index cache duration in hours. `0` skips cached restore and forces a rebuild when opening Workspace Dependencies (max 168) |
+| `sqlCrack.advanced.cacheTTLHours` | `24` | Workspace index cache duration in hours. `0` disables index caching, removes the saved index, and forces a rebuild when opening Workspace Dependencies (max 168) |
 
 ---
 
@@ -348,7 +360,7 @@ Files with these extensions will show the SQL Crack icon in the editor title bar
 | **Graph is slow with large files** | SQL files over 100KB or 50+ statements may be slow. Try visualizing smaller sections by selecting text first. |
 | **CTE/Subquery not expanding** | Double-click the node. If it has no children, it may be a simple reference. |
 | **Workspace indexing stuck** | Cancel the scan, analyze a smaller folder, and inspect skipped files and parser warnings in the workspace panel or SQL Crack output. Refresh to retry after simplifying an expensive query. `workspaceAutoIndexThreshold` controls the automatic-indexing prompt, not parsing speed. |
-| **Columns not highlighting** | Press `C` to enable column lineage mode first, then click output columns in the SELECT node. |
+| **Columns not highlighting** | Press `C` to open the Column Lineage panel, then click an output column in that panel. |
 
 ### Debug Mode
 
@@ -364,9 +376,11 @@ For lower-level diagnostics you can also open **Help → Toggle Developer Tools 
 If the extension behaves unexpectedly:
 1. Run **"Developer: Reload Window"** from Command Palette
 2. If issues persist, disable/re-enable the extension
-3. For workspace index issues, click **Refresh** in the workspace panel to rebuild. To bypass saved cache restoration, set `sqlCrack.advanced.cacheTTLHours` to `0`, close the workspace panel, and run **SQL Crack: Analyze Workspace Dependencies** again. Restore the normal TTL afterward if you want cached startup.
+3. For workspace index issues, click **Refresh** in the workspace panel to rebuild. To disable and remove the saved index cache, set `sqlCrack.advanced.cacheTTLHours` to `0`, close the workspace panel, and run **SQL Crack: Analyze Workspace Dependencies** again. Restore the normal TTL afterward if you want cached startup.
 
-Pinned SQL snapshots and panel preferences are stored in VS Code's local workspace state. Use the `×` on a pinned query tab to remove that snapshot; closing its panel alone does not unpin it. A workspace keeps up to 50 pinned snapshots (4 MB of SQL in total). The workspace index also uses local workspace state and is rebuilt when its version, dialect, scope or source files change. No SQL Crack cloud account or server stores this data.
+Pinned SQL snapshots and panel preferences are stored in VS Code's local workspace state. Use the `×` on a pinned query tab to remove that snapshot; closing its panel alone does not unpin it. Each workspace can store up to 50 pinned snapshots. The entire collection, including SQL and metadata, must fit within 4 MiB when saved as UTF-8 JSON. The workspace index is kept in local workspace state, or in compressed files in the extension's workspace storage when it is large, and is rebuilt when its version, dialect, scope or source files change. No SQL Crack cloud account or server stores this data.
+
+Workspace JSON, Markdown, Mermaid, DOT and SVG exports use project-relative paths so sharing them does not reveal the workspace location or OS user name. SQL names and other report content remain part of the export; review them before sharing.
 
 ---
 
@@ -457,7 +471,7 @@ src/
 **Data Flow**:
 1. User opens `.sql` file → `extension.ts` creates `VisualizationPanel`
 2. SQL text → `sqlParser.ts` (node-sql-parser) → AST → `FlowNode[]` + `FlowEdge[]`
-3. Nodes/edges → `renderer.ts` → SVG with dagre layout
+3. Nodes/edges → `renderer.ts` → SVG with dagre layout (a faster layered layout above 1,000 nodes or edges)
 4. User interactions → message passing between webview and extension host
 
 ---
@@ -472,7 +486,7 @@ src/
 - ✅ **Phase 6** — Large-file modular refactor (parser/renderer/workspace UI split into focused modules)
 - ✅ **Phase 7** — Export preview with PDF support
 
-The 1.0 release focuses on accurate analysis, responsive workspace indexing, accessible navigation, secure local processing, and reproducible packaging. See [RELEASE_CHECKLIST.md](RELEASE_CHECKLIST.md) for publication gates.
+The 1.0 release focuses on accurate analysis, responsive workspace indexing, accessible navigation, secure local processing, and reproducible packaging. `1.1.0` adds the Databricks SQL dialect. See [CHANGELOG.md](CHANGELOG.md) for each release and [RELEASE_CHECKLIST.md](RELEASE_CHECKLIST.md) for publication gates.
 
 `0.9.0`: Security & reliability hardening — production dependency upgrades (`npm audit --omit=dev` reports 0 advisories), cryptographically strong CSP nonces and collision-free pin/tab IDs, stricter HTML-attribute / DOT / Mermaid export escaping, source-scoped auto-refresh and cursor-follow, a workspace index cache keyed by scope/dialect/config, and a non-blocking parser-worker timeout.
 

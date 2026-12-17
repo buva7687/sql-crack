@@ -2,6 +2,9 @@
 
 import { LineageGraph, LineageNode, LineagePath, LineageEdge } from './types';
 
+const MAX_CACHED_FLOWS = 128;
+const MAX_CACHED_FLOW_ITEMS = 50_000;
+
 /**
  * Options for flow analysis
  */
@@ -28,7 +31,8 @@ export interface FlowResult {
 export class FlowAnalyzer {
     private readonly incomingEdgesByNodeId: Map<string, LineageEdge[]>;
     private readonly outgoingEdgesByNodeId: Map<string, LineageEdge[]>;
-    private readonly directionalFlowCache = new Map<string, FlowResult>();
+    private readonly directionalFlowCache = new Map<string, { result: FlowResult; weight: number }>();
+    private cachedFlowItems = 0;
 
     constructor(private graph: LineageGraph) {
         this.incomingEdgesByNodeId = this.buildEdgeIndex('targetId');
@@ -83,6 +87,29 @@ export class FlowAnalyzer {
         };
     }
 
+    private getCachedFlow(key: string): FlowResult | undefined {
+        const cached = this.directionalFlowCache.get(key);
+        if (!cached) { return undefined; }
+        this.directionalFlowCache.delete(key);
+        this.directionalFlowCache.set(key, cached);
+        return this.cloneFlowResult(cached.result);
+    }
+
+    private cacheFlow(key: string, result: FlowResult): void {
+        // The overview traverses every table. Limit both request count and
+        // retained graph items so dense/unlimited traversals cannot accumulate
+        // quadratic storage. Large results remain complete, but are not cached.
+        const weight = result.nodes.length + result.edges.length + result.paths.length;
+        if (weight > MAX_CACHED_FLOW_ITEMS) { return; }
+        this.directionalFlowCache.set(key, { result, weight });
+        this.cachedFlowItems += weight;
+        while (this.directionalFlowCache.size > MAX_CACHED_FLOWS || this.cachedFlowItems > MAX_CACHED_FLOW_ITEMS) {
+            const oldestKey = this.directionalFlowCache.keys().next().value!;
+            this.cachedFlowItems -= this.directionalFlowCache.get(oldestKey)!.weight;
+            this.directionalFlowCache.delete(oldestKey);
+        }
+    }
+
     private collectDirectionalFlow(
         nodeId: string,
         direction: 'upstream' | 'downstream',
@@ -120,12 +147,14 @@ export class FlowAnalyzer {
                 if (!nextNode) {continue;}
                 if (excludeExternal && nextNode.type === 'external') {continue;}
                 if (filterTypes && !filterTypes.includes(nextNode.type)) {continue;}
+                // Reaching an existing node still represents a real dependency
+                // (converging branches, parallel edges, or cycle closures).
+                resultEdges.push(edge);
                 if (visited.has(nextNode.id)) {continue;}
 
                 visited.add(nextNode.id);
                 const nextDepth = current.currentDepth + 1;
                 resultNodes.push(nextNode);
-                resultEdges.push(edge);
                 reachedDepth = Math.max(reachedDepth, nextDepth);
                 queue.push({
                     currentId: nextNode.id,
@@ -147,12 +176,12 @@ export class FlowAnalyzer {
      */
     getUpstream(nodeId: string, options: FlowOptions = {}): FlowResult {
         const key = this.getFlowCacheKey(nodeId, 'upstream', options);
-        const cached = this.directionalFlowCache.get(key);
+        const cached = this.getCachedFlow(key);
         if (cached) {
-            return this.cloneFlowResult(cached);
+            return cached;
         }
         const result = this.collectDirectionalFlow(nodeId, 'upstream', options);
-        this.directionalFlowCache.set(key, result);
+        this.cacheFlow(key, result);
         return this.cloneFlowResult(result);
     }
 
@@ -161,12 +190,12 @@ export class FlowAnalyzer {
      */
     getDownstream(nodeId: string, options: FlowOptions = {}): FlowResult {
         const key = this.getFlowCacheKey(nodeId, 'downstream', options);
-        const cached = this.directionalFlowCache.get(key);
+        const cached = this.getCachedFlow(key);
         if (cached) {
-            return this.cloneFlowResult(cached);
+            return cached;
         }
         const result = this.collectDirectionalFlow(nodeId, 'downstream', options);
-        this.directionalFlowCache.set(key, result);
+        this.cacheFlow(key, result);
         return this.cloneFlowResult(result);
     }
 

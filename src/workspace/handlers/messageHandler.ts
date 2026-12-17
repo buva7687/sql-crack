@@ -7,13 +7,9 @@ import * as path from 'path';
 import { realpath } from 'fs/promises';
 import { SearchFilter, GraphMode, WorkspaceDependencyGraph } from '../types';
 import { getQualifiedKey } from '../identifiers';
-import { LineageBuilder } from '../lineage/lineageBuilder';
 import {
     LineageGraph,
-    LineageNode,
-    LineagePath,
     FlowAnalyzer,
-    FlowResult,
     ImpactAnalyzer,
     ImpactReport,
     ColumnLineageTracker
@@ -23,6 +19,7 @@ import { LineageView } from '../ui/lineageView';
 import { ImpactView } from '../ui/impactView';
 import { ViewMode } from '../ui/types';
 import { logger } from '../../logger';
+import { preparePortableWorkspaceExport } from '../exportPrivacy';
 import type {
     WorkspaceWebviewMessage,
     WorkspaceHostMessage,
@@ -50,40 +47,22 @@ export interface MessageHandlerContext {
 
     // State accessors
     getCurrentGraph: () => WorkspaceDependencyGraph | null;
-    setCurrentGraph: (graph: WorkspaceDependencyGraph | null) => void;
     getCurrentView: () => ViewMode | 'graph' | 'issues';
     setCurrentView: (view: ViewMode | 'graph' | 'issues') => void;
-    getCurrentSearchFilter: () => SearchFilter;
     setCurrentSearchFilter: (filter: SearchFilter) => void;
     getCurrentGraphMode: () => GraphMode;
     setCurrentGraphMode: (mode: GraphMode) => void;
-    getShowHelp: () => boolean;
-    setShowHelp: (show: boolean) => void;
 
     // Lineage state accessors
     getLineageGraph: () => LineageGraph | null;
-    setLineageGraph: (graph: LineageGraph | null) => void;
-    getLineageBuilder: () => LineageBuilder | null;
-    setLineageBuilder: (builder: LineageBuilder | null) => void;
     getFlowAnalyzer: () => FlowAnalyzer | null;
-    setFlowAnalyzer: (analyzer: FlowAnalyzer | null) => void;
     getImpactAnalyzer: () => ImpactAnalyzer | null;
-    setImpactAnalyzer: (analyzer: ImpactAnalyzer | null) => void;
     getColumnLineageTracker: () => ColumnLineageTracker | null;
-    setColumnLineageTracker: (tracker: ColumnLineageTracker | null) => void;
-    getSelectedLineageNode: () => LineageNode | null;
-    setSelectedLineageNode: (node: LineageNode | null) => void;
     getCurrentImpactReport: () => ImpactReport | null;
     setCurrentImpactReport: (report: ImpactReport | null) => void;
-    getCurrentFlowResult: () => FlowResult | null;
-    setCurrentFlowResult: (result: FlowResult | null) => void;
-    getLineageLegendVisible: () => boolean;
     setLineageLegendVisible: (visible: boolean) => void;
-    getLineageDetailNodeId: () => string | null;
     setLineageDetailNodeId: (nodeId: string | null) => void;
-    getLineageDetailDirection: () => 'both' | 'upstream' | 'downstream';
     setLineageDetailDirection: (direction: 'both' | 'upstream' | 'downstream') => void;
-    getLineageDetailExpandedNodes: () => string[];
     setLineageDetailExpandedNodes: (nodes: string[]) => void;
 
     // UI generators
@@ -97,12 +76,10 @@ export interface MessageHandlerContext {
     setIsDarkTheme: (dark: boolean) => void;
 
     // Rebuild state
-    getIsRebuilding: () => boolean;
     getHasPendingIndexChanges: () => boolean;
 
     // Callbacks
     renderCurrentView: () => void;
-    getWebviewHtml: (graph: WorkspaceDependencyGraph, searchFilter: SearchFilter) => string;
     getThemeCss: (isDark: boolean) => string;
     buildIndexWithProgress: () => Promise<void>;
     rebuildAndRenderGraph: () => Promise<void>;
@@ -130,8 +107,8 @@ function createEmptyLineageGraph(): LineageGraph {
 // leave its form request valid, so it uses a separate generation below.
 const NAVIGATION_COMMANDS = new Set<WorkspaceWebviewMessage['command']>([
     'switchView', 'switchGraphMode', 'showInGraph', 'showFileTables', 'refresh',
-    'switchToLineageView', 'switchToImpactView', 'getLineage', 'getUpstream',
-    'getDownstream', 'getLineageGraph', 'exploreTable', 'setLineageDirection',
+    'switchToLineageView', 'switchToImpactView', 'getUpstream',
+    'getDownstream', 'getLineageGraph', 'exploreTable',
 ]);
 
 export class MessageHandler {
@@ -166,38 +143,6 @@ export class MessageHandler {
             return fallbackDepth;
         }
         return Math.min(20, normalized);
-    }
-
-    private resolveColumnLineageTableName(tableName?: string, tableId?: string): string | undefined {
-        if (tableName && tableName.trim().length > 0) {
-            return tableName;
-        }
-        if (!tableId || tableId.trim().length === 0) {
-            return undefined;
-        }
-        const separatorIndex = tableId.indexOf(':');
-        if (separatorIndex >= 0 && separatorIndex < tableId.length - 1) {
-            return tableId.slice(separatorIndex + 1);
-        }
-        return tableId;
-    }
-
-    private resolveColumnLineageTableId(lineageGraph: LineageGraph, tableNameOrId: string): string {
-        if (lineageGraph.nodes.has(tableNameOrId)) {
-            return tableNameOrId;
-        }
-
-        const normalizedTarget = tableNameOrId.trim().toLowerCase();
-        for (const [nodeId, node] of lineageGraph.nodes) {
-            if (node.type === 'column') {
-                continue;
-            }
-            if (node.name.toLowerCase() === normalizedTarget) {
-                return nodeId;
-            }
-        }
-
-        return tableNameOrId;
     }
 
     private normalizePathForComparison(filePath: string): string {
@@ -293,10 +238,6 @@ export class MessageHandler {
                     this.handleTrackUxEvent(message.event, message.metadata);
                     break;
 
-                case 'toggleHelp':
-                    this.handleToggleHelp();
-                    break;
-
                 case 'toggleTheme':
                     this.handleToggleTheme();
                     break;
@@ -331,16 +272,7 @@ export class MessageHandler {
                     break;
 
                 case 'switchToImpactView':
-                    await this.handleSwitchToImpactView(getWorkspaceRequestId(message));
-                    break;
-
-                case 'getLineage':
-                    await this.handleGetLineage(
-                        message.nodeId,
-                        message.direction,
-                        this.resolveRequestedDepth(message.depth),
-                        getWorkspaceRequestId(message)
-                    );
+                    await this.handleSwitchToImpactView(message.resetForm === true, getWorkspaceRequestId(message));
                     break;
 
                 case 'analyzeImpact':
@@ -356,19 +288,6 @@ export class MessageHandler {
 
                 case 'exploreTable':
                     await this.handleExploreTable(message.tableName, message.nodeId, getWorkspaceRequestId(message));
-                    break;
-
-                case 'getColumnLineage':
-                    {
-                        const tableName = this.resolveColumnLineageTableName(message.tableName, message.tableId);
-                        if (tableName && message.columnName) {
-                            await this.handleGetColumnLineage(tableName, message.columnName, getWorkspaceRequestId(message));
-                        }
-                    }
-                    break;
-
-                case 'selectLineageNode':
-                    this.handleSelectLineageNode(message.nodeId);
                     break;
 
                 case 'getUpstream':
@@ -408,10 +327,6 @@ export class MessageHandler {
                     await this.handleExpandNodeColumns(message.nodeId);
                     break;
 
-                case 'setLineageDirection':
-                    await this.handleSetLineageDirection(message.nodeId, message.direction);
-                    break;
-
                 case 'collapseNodeColumns':
                     this.handleCollapseNodeColumns(message.nodeId);
                     break;
@@ -422,10 +337,6 @@ export class MessageHandler {
 
                 case 'selectColumn':
                     await this.handleSelectColumn(message.tableId, message.columnName, getWorkspaceRequestId(message));
-                    break;
-
-                case 'clearColumnSelection':
-                    await this.handleClearColumnSelection();
                     break;
 
                 case 'savePng':
@@ -563,12 +474,6 @@ export class MessageHandler {
         this._context.trackUxEvent(event, metadata);
     }
 
-    private handleToggleHelp(): void {
-        const currentHelp = this._context.getShowHelp();
-        this._context.setShowHelp(!currentHelp);
-        this._context.renderCurrentView();
-    }
-
     private handleToggleTheme(): void {
         const currentTheme = this._context.getIsDarkTheme();
         const newDark = !currentTheme;
@@ -655,14 +560,17 @@ export class MessageHandler {
         }, requestId);
     }
 
-    private async handleSwitchToImpactView(requestId?: number): Promise<void> {
+    private async handleSwitchToImpactView(resetForm: boolean, requestId?: number): Promise<void> {
         this._context.setCurrentView('impact');
         this._context.setLineageDetailNodeId(null);
+        if (resetForm) {
+            this._context.setCurrentImpactReport(null);
+        }
         const navigationVersion = this._navigationVersion;
         await this._context.buildLineageGraph();
         if (!this.isCurrentNavigation(navigationVersion)) { return; }
 
-        const currentImpactReport = this._context.getCurrentImpactReport();
+        const currentImpactReport = resetForm ? null : this._context.getCurrentImpactReport();
         if (currentImpactReport) {
             this.postRequestMessage({
                 command: 'impactResult',
@@ -691,61 +599,6 @@ export class MessageHandler {
     }
 
     // ========== Lineage Analysis ==========
-
-    private async handleGetLineage(
-        nodeId: string,
-        direction: 'upstream' | 'downstream' | 'both',
-        depth: number,
-        requestId?: number
-    ): Promise<void> {
-        const navigationVersion = this._navigationVersion;
-        await this._context.buildLineageGraph();
-        if (!this.isCurrentNavigation(navigationVersion)) { return; }
-
-        const flowAnalyzer = this._context.getFlowAnalyzer();
-        const lineageGraph = this._context.getLineageGraph();
-
-        if (!flowAnalyzer || !lineageGraph) {return;}
-
-        let result: FlowResult | null = null;
-
-        if (direction === 'both') {
-            const upstream = flowAnalyzer.getUpstream(nodeId, { maxDepth: depth, excludeExternal: true });
-            const downstream = flowAnalyzer.getDownstream(nodeId, { maxDepth: depth, excludeExternal: true });
-            result = {
-                nodes: this.dedupeLineageNodes([...upstream.nodes, ...downstream.nodes]),
-                edges: this.dedupeLineageEdges([...upstream.edges, ...downstream.edges]),
-                paths: this.dedupeLineagePaths([...upstream.paths, ...downstream.paths]),
-                depth: Math.max(upstream.depth, downstream.depth)
-            };
-        } else if (direction === 'upstream') {
-            result = flowAnalyzer.getUpstream(nodeId, { maxDepth: depth, excludeExternal: true });
-        } else {
-            result = flowAnalyzer.getDownstream(nodeId, { maxDepth: depth, excludeExternal: true });
-        }
-
-        this._context.setCurrentFlowResult(result);
-
-        // Send result to webview
-        this.postRequestMessage({
-            command: 'lineageResult',
-            data: {
-                nodeId,
-                direction,
-                result: result ? {
-                    nodes: result.nodes.map(n => ({
-                        id: n.id,
-                        name: n.name,
-                        type: n.type,
-                        filePath: n.filePath,
-                        lineNumber: n.lineNumber
-                    })),
-                    depth: result.depth,
-                    pathCount: result.paths.length
-                } : null
-            }
-        }, requestId);
-    }
 
     private async handleAnalyzeImpact(
         type: 'table' | 'view' | 'column',
@@ -849,8 +702,6 @@ export class MessageHandler {
             return;
         }
 
-        this._context.setSelectedLineageNode(node);
-
         const html = this._context.getTableExplorer().generateTableView({
             table: node,
             graph: lineageGraph
@@ -869,50 +720,6 @@ export class MessageHandler {
                 html
             }
         }, requestId);
-    }
-
-    private async handleGetColumnLineage(tableName: string, columnName: string, requestId?: number): Promise<void> {
-        const navigationVersion = this._navigationVersion;
-        await this._context.buildLineageGraph();
-        if (!this.isCurrentNavigation(navigationVersion)) { return; }
-
-        const columnLineageTracker = this._context.getColumnLineageTracker();
-        const lineageGraph = this._context.getLineageGraph();
-
-        if (!columnLineageTracker || !lineageGraph) {return;}
-
-        const resolvedTableId = this.resolveColumnLineageTableId(lineageGraph, tableName);
-        const resolvedTableNode = lineageGraph.nodes.get(resolvedTableId);
-
-        const lineage = columnLineageTracker.getFullColumnLineage(
-            lineageGraph,
-            resolvedTableId,
-            columnName
-        );
-
-        const html = this._context.getLineageView().generateColumnLineageView(lineage);
-
-        this.postRequestMessage({
-            command: 'columnLineageResult',
-            data: this.buildColumnLineageResultPayload(
-                resolvedTableId,
-                resolvedTableNode?.name || tableName,
-                columnName,
-                lineage.upstream,
-                lineage.downstream,
-                html
-            )
-        }, requestId);
-    }
-
-    private handleSelectLineageNode(nodeId: string): void {
-        const lineageGraph = this._context.getLineageGraph();
-        if (!lineageGraph) {return;}
-
-        const node = lineageGraph.nodes.get(nodeId);
-        if (node) {
-            this._context.setSelectedLineageNode(node);
-        }
     }
 
     private resolveGraphLineageId(lineageGraph: LineageGraph, nodeId: string, label?: string, type?: string): string {
@@ -1141,14 +948,6 @@ export class MessageHandler {
         });
     }
 
-    private async handleSetLineageDirection(
-        nodeId: string,
-        direction: 'both' | 'upstream' | 'downstream'
-    ): Promise<void> {
-        // Re-generate graph with new direction
-        await this.handleGetLineageGraph(nodeId, this._context.getDefaultLineageDepth(), direction);
-    }
-
     private handleCollapseNodeColumns(nodeId: string): void {
         // Collapse node - send confirmation to webview
         this.postMessage({
@@ -1244,12 +1043,6 @@ export class MessageHandler {
         return separatorIndex >= 0 ? tableId.slice(separatorIndex + 1) : tableId;
     }
 
-    private async handleClearColumnSelection(): Promise<void> {
-        this.postMessage({
-            command: 'columnSelectionCleared'
-        });
-    }
-
     private async handleExportNodeLineage(
         nodeId: string,
         nodeLabel: string,
@@ -1309,53 +1102,8 @@ export class MessageHandler {
 
         if (!uri) { return; }
 
-        await vscode.workspace.fs.writeFile(uri, Buffer.from(JSON.stringify(payload, null, 2)));
+        await vscode.workspace.fs.writeFile(uri, Buffer.from(preparePortableWorkspaceExport(JSON.stringify(payload), 'json')));
         const resolutionNote = resolvedId ? '' : ' (exported without lineage links)';
         vscode.window.showInformationMessage(`Exported lineage for "${nodeLabel}" to ${uri.fsPath}${resolutionNote}`);
-    }
-
-    private dedupeLineageNodes(nodes: LineageNode[]): LineageNode[] {
-        const uniqueNodes = new Map<string, LineageNode>();
-        for (const node of nodes) {
-            if (!uniqueNodes.has(node.id)) {
-                uniqueNodes.set(node.id, node);
-            }
-        }
-        return Array.from(uniqueNodes.values());
-    }
-
-    private dedupeLineageEdges(edges: FlowResult['edges']): FlowResult['edges'] {
-        type EdgeLike = { id?: string; sourceId?: string; targetId?: string; type?: string };
-        const uniqueEdges = new Map<string, FlowResult['edges'][number]>();
-        for (const edge of edges) {
-            const record = edge as unknown as EdgeLike;
-            const edgeId = typeof record.id === 'string'
-                ? `id:${record.id}`
-                : `${String(record.sourceId ?? '')}->${String(record.targetId ?? '')}:${String(record.type ?? '')}`;
-            if (!uniqueEdges.has(edgeId)) {
-                uniqueEdges.set(edgeId, edge);
-            }
-        }
-        return Array.from(uniqueEdges.values());
-    }
-
-    private dedupeLineagePaths(paths: LineagePath[]): LineagePath[] {
-        type EdgeLike = { id?: string; sourceId?: string; targetId?: string; type?: string };
-        const uniquePaths = new Map<string, LineagePath>();
-        for (const path of paths) {
-            const nodeSig = path.nodes.map(node => node.id).join('>');
-            const edgeSig = path.edges.map((edge) => {
-                const record = edge as unknown as EdgeLike;
-                if (typeof record.id === 'string') {
-                    return record.id;
-                }
-                return `${String(record.sourceId ?? '')}->${String(record.targetId ?? '')}:${String(record.type ?? '')}`;
-            }).join('|');
-            const signature = `${nodeSig}::${edgeSig}`;
-            if (!uniquePaths.has(signature)) {
-                uniquePaths.set(signature, path);
-            }
-        }
-        return Array.from(uniquePaths.values());
     }
 }

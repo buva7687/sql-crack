@@ -1,7 +1,7 @@
 import type { SqlDialect } from '../../types';
 import { getAstString } from './columns';
 import { getCteNameKey, getNormalizedFromAlias, getTableName } from './tables';
-import { getAstIdentifier, getProjectionIdentifier, getRelationIdentifiers, getSetOperationTree, getSqlIdentifierKey, getStarQualifier } from '../../../shared';
+import { getAstIdentifier, getColumnQualifier, getProjectionIdentifier, getRelationIdentifiers, getSetOperationTree, getSqlIdentifierKey, getStarQualifier } from '../../../shared';
 import type { SqlIdentifier } from '../../../shared';
 
 export function getCteStatementAst(cte: any): any {
@@ -68,13 +68,16 @@ export function isWildcardProjection(column: any): boolean {
     return column === '*' || (column?.expr?.type === 'column_ref' && getAstString(column.expr.column) === '*');
 }
 
+interface StarExclusion { key: string; qualifier: string | null }
+
 /**
- * Extract excluded column keys for `* EXCEPT (...)` / `* EXCLUDE (...)`.
- * Returns `undefined` for an unmodified star, a Set of keys for a recognized
+ * Extract excluded columns for `* EXCEPT (...)` / `* EXCLUDE (...)`.
+ * Returns `undefined` for an unmodified star, the excluded column keys (with
+ * the relation qualifier key when written as `t.col`) for a recognized
  * exclusion modifier, or `null` when an unsupported star modifier (e.g.
  * `* REPLACE (...)` or unresolvable exclusion entries) prevents safe expansion.
  */
-function getExcludedStarColumnKeys(column: any, dialect: SqlDialect): Set<string> | null | undefined {
+function getExcludedStarColumnKeys(column: any, dialect: SqlDialect): StarExclusion[] | null | undefined {
     if (!column || typeof column !== 'object') { return undefined; }
 
     const columnType = typeof column.type === 'string' ? column.type.toLowerCase() : '';
@@ -94,16 +97,17 @@ function getExcludedStarColumnKeys(column: any, dialect: SqlDialect): Set<string
     }
     if (!rawItems || rawItems.length === 0) { return null; }
 
-    const excluded = new Set<string>();
+    const excluded: StarExclusion[] = [];
     for (const item of rawItems) {
-        const target = item?.expr?.type === 'column_ref'
-            ? item.expr.column
-            : item?.type === 'column_ref'
-                ? item.column
-                : item?.expr ?? item;
-        const identifier = getAstIdentifier(target);
+        const ref = item?.expr?.type === 'column_ref' ? item.expr : item?.type === 'column_ref' ? item : null;
+        const identifier = getAstIdentifier(ref ? ref.column : item?.expr ?? item);
         if (!identifier) { return null; }
-        excluded.add(getSqlIdentifierKey(identifier, dialect));
+        const qualifier = ref?.table ? getColumnQualifier(ref) ?? getAstIdentifier(ref.table) : undefined;
+        if (ref?.table && !qualifier) { return null; }
+        excluded.push({
+            key: getSqlIdentifierKey(identifier, dialect),
+            qualifier: qualifier ? getSqlIdentifierKey(qualifier, dialect) : null,
+        });
     }
     return excluded;
 }
@@ -113,7 +117,7 @@ export function getSelectProjection(stmt: any, shapes: CteColumns, dialect: SqlD
     const columns = stmt?.columns === '*' ? ['*'] : stmt?.columns;
     if (!Array.isArray(columns)) { return []; }
     if (!columns.some(isWildcardProjection) || !Array.isArray(stmt.from)) { return columns; }
-    const bindings = stmt.from.map((item: any) => ({
+    const bindings = stmt.from.filter((item: any) => !/\b(?:SEMI|ANTI)\b/i.test(item.join || '')).map((item: any) => ({
         qualifier: getNormalizedFromAlias(item) || getTableName(item),
         qualifierIdentity: getRelationIdentifiers(item)?.alias ?? getRelationIdentifiers(item)?.table
             ?? getAstIdentifier(item.as || item.table),
@@ -122,8 +126,8 @@ export function getSelectProjection(stmt: any, shapes: CteColumns, dialect: SqlD
     }));
     return columns.flatMap(column => {
         if (!isWildcardProjection(column)) { return [column]; }
-        const excludedKeys = getExcludedStarColumnKeys(column, dialect);
-        if (excludedKeys === null) { return [column]; }
+        const exclusions = getExcludedStarColumnKeys(column, dialect);
+        if (exclusions === null) { return [column]; }
         const qualifier = getAstString(column?.expr?.table);
         const qualifierIdentity = (column?.expr ? getStarQualifier(column.expr) : undefined) ?? getAstIdentifier(column?.expr?.table);
         const selected = qualifier
@@ -134,9 +138,17 @@ export function getSelectProjection(stmt: any, shapes: CteColumns, dialect: SqlD
         if (selected.some((binding: { key?: string; using?: unknown }) => !binding.key || (!qualifier && binding.using))) {
             return [column];
         }
-        const expanded = selected.flatMap((binding: { qualifier: string; key: string; qualifierIdentity?: { quoted: boolean } }) =>
+        const bindingKey = (binding: { qualifierIdentity?: { value: string; quoted: boolean } }) =>
+            binding.qualifierIdentity ? getSqlIdentifierKey(binding.qualifierIdentity, dialect) : null;
+        // A qualified exclusion that names no selected relation cannot be applied safely.
+        if (exclusions?.some(exclusion => exclusion.qualifier
+            && !selected.some((binding: { qualifierIdentity?: { value: string; quoted: boolean } }) => bindingKey(binding) === exclusion.qualifier))) {
+            return [column];
+        }
+        const expanded = selected.flatMap((binding: { qualifier: string; key: string; qualifierIdentity?: { value: string; quoted: boolean } }) =>
             shapes.get(binding.key)!
-                .filter(col => !excludedKeys?.has(getSqlIdentifierKey(col, dialect)))
+                .filter(col => !exclusions?.some(exclusion => exclusion.key === getSqlIdentifierKey(col, dialect)
+                    && (!exclusion.qualifier || exclusion.qualifier === bindingKey(binding))))
                 .map(col => ({
                     expr: {
                         type: 'column_ref',

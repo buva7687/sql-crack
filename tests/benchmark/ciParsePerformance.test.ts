@@ -120,6 +120,23 @@ function getBudgetMs(fixture: PerformanceFixture): number {
 describe('CI parse performance gate', () => {
     jest.setTimeout(30000);
 
+    it('parses and lays out a large join graph without a partial result', () => {
+        const count = 600;
+        const sql = 'SELECT t0.id FROM t0 ' + Array.from({ length: count }, (_, i) =>
+            `JOIN t${i + 1} ON t${i}.id=t${i + 1}.id`).join(' ');
+        const start = performance.now();
+        const result = parseSql(sql, 'PostgreSQL', { allowDialectFallback: false });
+        const elapsed = performance.now() - start;
+        expect(result.error).toBeUndefined();
+        expect(result.partial).toBeUndefined();
+        expect(result.stats.joins).toBe(count);
+        expect(result.tableUsage.size).toBe(count + 1);
+        expect(result.nodes.length).toBeGreaterThan(500);
+        expect(result.nodes.every(node => Number.isFinite(node.x) && Number.isFinite(node.y))).toBe(true);
+        console.log(`[perf] 600-join parse and layout: ${elapsed.toFixed(2)}ms`);
+        expect(elapsed).toBeLessThan(3000 * PERF_BUDGET_MULTIPLIER);
+    });
+
     FIXTURES.forEach((fixture) => {
         it(`${fixture.name} stays within the CI performance budget`, () => {
             const run = benchmarkFixture(fixture);
@@ -163,7 +180,8 @@ describe('CI parse performance gate', () => {
             expect(result.tableUsage.size).toBe(cteCount);
             expect(result.hints.some(hint => hint.message.includes('dead column'))).toBe(true);
         }
-        const budgetMs = 1500 * PERF_BUDGET_MULTIPLIER;
+        // 0.5-1 s on hosted runners; the quadratic version took over 5 s on a fast laptop.
+        const budgetMs = 3000 * PERF_BUDGET_MULTIPLIER;
         console.log(`[perf] independent CTE dead-column analysis: median ${median(durations).toFixed(2)}ms; budget ${budgetMs}ms`);
         expect(median(durations)).toBeLessThanOrEqual(budgetMs);
     });

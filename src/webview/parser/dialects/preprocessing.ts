@@ -1,6 +1,11 @@
+import { stripSqlComments as stripSharedSqlComments, dialectSupportsBackslashEscapes } from '../../../shared/stringUtils';
+import type { StripSqlCommentsOptions } from '../../../shared/stringUtils';
 import type { SqlDialect } from '../../types';
 import { dialectSupportsHashComments, getDollarQuoteDelimiterAt, isPostgresJsonPathOperatorAt, maskSqlCommentsPreservingPositions, tokenizeSqlIdentifiers } from '../../../shared';
 import { preprocessJinjaTemplates } from './jinjaPreprocessor';
+import { preprocessDatabricksSyntax } from './databricks';
+
+export { preprocessDatabricksSyntax };
 
 interface TextRewrite {
     start: number;
@@ -1360,7 +1365,7 @@ function extractGroupingSetsColumns(groupingSetsBody: string): string[] {
         .filter(Boolean);
 
     for (const groupingItem of groupingItems) {
-        let values: string[] = [];
+        let values: string[];
         if (groupingItem.startsWith('(') && groupingItem.endsWith(')')) {
             const inner = groupingItem.slice(1, -1);
             values = splitTopLevelComma(inner);
@@ -1519,15 +1524,19 @@ function isBoundaryChar(ch: string | undefined): boolean {
  * detection keep the permissive default.
  */
 let defaultHashComments = true;
+let currentLexingDialect: SqlDialect | undefined;
 
 /** Run `fn` with `#`-comment masking set for `dialect`, restoring the previous rule. */
 export function withSqlDialectLexing<T>(dialect: SqlDialect, fn: () => T): T {
     const previous = defaultHashComments;
+    const previousDialect = currentLexingDialect;
+    currentLexingDialect = dialect;
     defaultHashComments = dialectSupportsHashComments(dialect);
     try {
         return fn();
     } finally {
         defaultHashComments = previous;
+        currentLexingDialect = previousDialect;
     }
 }
 
@@ -2764,6 +2773,9 @@ function preprocessForParsingForDialect(
     const { rewritten, hadJinja } = preprocessJinjaTemplates(sql);
     let result = rewritten;
 
+    const databricks = preprocessDatabricksSyntax(result, dialect);
+    if (databricks !== null) { result = databricks; }
+
     if (hoistCtes) {
         const hoisted = hoistNestedCtes(result);
         if (hoisted !== null) { result = hoisted; }
@@ -2802,4 +2814,15 @@ function preprocessForParsingForDialect(
     return { sql: result, hadJinja };
 }
 
-export { stripSqlComments } from '../../../shared/stringUtils';
+export function stripSqlComments(sql: string, options: StripSqlCommentsOptions = {}): string {
+    const dialect = currentLexingDialect;
+    return stripSharedSqlComments(sql, {
+        ...(dialect ? {
+            backslashEscapes: dialectSupportsBackslashEscapes(dialect),
+            bracketIdentifiers: dialect === 'TransactSQL' || dialect === 'SQLite',
+            hashComments: dialectSupportsHashComments(dialect),
+            dollarQuotes: dialect !== 'MySQL' && dialect !== 'MariaDB',
+        } : {}),
+        ...options,
+    });
+}

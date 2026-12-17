@@ -38,7 +38,6 @@ describe('easy webview color tokenization', () => {
     });
 
     it('re-exports shared component token helpers from constants index', () => {
-        expect(constantsSource).toContain('COMPONENT_UI_COLORS');
         expect(constantsSource).toContain('getComponentUiColors');
     });
 });

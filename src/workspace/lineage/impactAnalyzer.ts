@@ -2,6 +2,7 @@
 
 import { ColumnLineageEdge, LineageGraph, LineageNode } from './types';
 import { FlowAnalyzer } from './flowAnalyzer';
+import { createColumnFlowIndex, traceColumnFlow, ColumnFlowIndex } from './columnFlow';
 import { getColumnKey, normalizeIdentifier, parseQualifiedKey, splitLastQualifiedKeyComponent } from '../identifiers';
 
 /**
@@ -59,13 +60,26 @@ export interface ImpactItem {
  * Analyzes impact of changes to tables and columns
  */
 export class ImpactAnalyzer {
+    private columnFlowIndex?: ColumnFlowIndex;
     private readonly exactColumnIdsByParent = new Map<string, Map<string, string>>();
     private readonly foldedColumnIdsByParent = new Map<string, Map<string, string[]>>();
+    private readonly edgeLocationsByNodeId = new Map<string, { filePath: string; lineNumber?: number }>();
 
     constructor(
         private graph: LineageGraph,
         private flowAnalyzer: FlowAnalyzer
     ) {
+        // Keep the first incident edge with a location, matching the fallback
+        // lookup order without scanning all edges for every impacted node.
+        for (const edge of graph.edges) {
+            if (!edge.metadata?.filePath) { continue; }
+            const location = { filePath: edge.metadata.filePath, lineNumber: edge.metadata.lineNumber };
+            for (const nodeId of [edge.sourceId, edge.targetId]) {
+                if (!this.edgeLocationsByNodeId.has(nodeId)) {
+                    this.edgeLocationsByNodeId.set(nodeId, location);
+                }
+            }
+        }
         for (const node of graph.nodes.values()) {
             if (node.type !== 'column' || !node.parentId) {
                 continue;
@@ -322,21 +336,14 @@ export class ImpactAnalyzer {
         }
 
         // Get all downstream nodes
-        const downstream = this.flowAnalyzer.getDownstream(columnId, {
-            excludeExternal: true
-        });
+        const index = this.columnFlowIndex ??= createColumnFlowIndex(this.graph);
+        const downstream = traceColumnFlow(this.graph, columnId, 'downstream', index);
 
         const directImpacts: ImpactItem[] = [];
         const transitiveImpacts: ImpactItem[] = [];
-        const directTargetIds = new Set<string>();
-        for (const edge of this.graph.edges) {
-            if (edge.sourceId === columnId) {
-                directTargetIds.add(edge.targetId);
-            }
-        }
 
         for (const depNode of downstream.nodes) {
-            const isDirect = directTargetIds.has(depNode.id);
+            const isDirect = downstream.distances.get(depNode.id) === 1;
 
             const resolved = this.resolveImpactLocation(depNode);
             const impactItem: ImpactItem = {
@@ -566,15 +573,7 @@ export class ImpactAnalyzer {
             }
         }
 
-        const edgeWithFile = this.graph.edges.find(edge =>
-            (edge.sourceId === node.id || edge.targetId === node.id) &&
-            edge.metadata?.filePath
-        );
-        if (edgeWithFile?.metadata?.filePath) {
-            return { filePath: edgeWithFile.metadata.filePath, lineNumber: edgeWithFile.metadata.lineNumber };
-        }
-
-        return {};
+        return this.edgeLocationsByNodeId.get(node.id) || {};
     }
 
     /**

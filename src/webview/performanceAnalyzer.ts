@@ -1,5 +1,6 @@
 import { FlowNode, FlowEdge, OptimizationHint } from './types';
 import { unwrapIdentifierValue } from './parser/astUtils';
+import { isLambdaParameterRef } from '../shared';
 
 export interface IndexSuggestion {
     columns: string[];
@@ -19,7 +20,8 @@ function normalizeColumnReference(columnRef: any): string | null {
         return typeof columnRef === 'string' ? columnRef : null;
     }
 
-    if (columnRef.type !== 'column_ref') {
+    // `x` in `exists(items, x -> x.flag)` is a lambda parameter, not a column.
+    if (columnRef.type !== 'column_ref' || isLambdaParameterRef(columnRef)) {
         return null;
     }
 
@@ -410,20 +412,23 @@ function detectSubqueryConversionOpportunities(
     hints: OptimizationHint[]
 ): void {
     function analyzeSubquery(subquery: any, context: string): void {
-        if (!subquery || !subquery.expr) {return;}
+        if (!subquery || typeof subquery !== 'object') {return;}
         
-        const expr = subquery.expr;
+        const expr = subquery.expr || subquery;
+        const right = expr.right || expr.args;
+        const candidate = right?.ast || right?.subquery || right?.value?.[0]?.ast || right?.value?.[0];
+        const select = candidate?.type === 'select' ? candidate : undefined;
         
         // Check for IN subquery
-        if (expr.operator === 'IN' && expr.right && expr.right.subquery) {
-            const subq = expr.right.subquery;
+        if (expr.operator === 'IN' && select) {
+            const subq = select;
             if (subq.from && subq.columns && subq.columns.length === 1) {
                 const leftColumn = extractColumnHintLabel(expr.left) || 'column';
                 const rightColumn = extractColumnHintLabel(subq.columns[0]?.expr) || 'column';
                 hints.push({
                     type: 'info',
                     message: 'IN subquery could be converted to JOIN',
-                    suggestion: `Consider: JOIN ${subq.from[0]?.table || 'table'} ON ${leftColumn} = ${rightColumn}`,
+                    suggestion: `Check a semijoin on ${leftColumn} and ${rightColumn}, or join distinct subquery keys while preserving its filters and NULL behavior.`,
                     category: 'performance',
                     severity: 'medium'
                 });
@@ -431,13 +436,13 @@ function detectSubqueryConversionOpportunities(
         }
         
         // Check for EXISTS subquery
-        if (expr.operator === 'EXISTS' && expr.right && expr.right.subquery) {
-            const subq = expr.right.subquery;
+        if ((expr.operator === 'EXISTS' || unwrapIdentifierValue(expr.name)?.toUpperCase() === 'EXISTS') && select) {
+            const subq = select;
             if (subq.where) {
                 hints.push({
                     type: 'info',
                     message: 'EXISTS subquery could be converted to JOIN',
-                    suggestion: 'Consider converting to INNER JOIN with the same condition for better performance',
+                    suggestion: 'Check whether the execution plan already uses a semijoin. A JOIN rewrite must preserve subquery filters and avoid multiplying rows',
                     category: 'performance',
                     severity: 'medium'
                 });
@@ -445,18 +450,18 @@ function detectSubqueryConversionOpportunities(
         }
         
         // Check for scalar subquery in SELECT
-        if (context === 'select' && subquery.type === 'subquery') {
+        if (context === 'select' && (subquery.type === 'subquery' || subquery.ast?.type === 'select')) {
             hints.push({
                 type: 'info',
                 message: 'Scalar subquery in SELECT list',
-                suggestion: 'Consider using LEFT JOIN instead to avoid executing subquery for each row',
+                suggestion: 'Check the execution plan before rewriting as a LEFT JOIN, preserving scalar cardinality and aggregate behavior',
                 category: 'performance',
                 severity: 'medium'
             });
         }
         
         // Check for NOT IN with nullable columns
-        if (expr.operator === 'NOT IN' && expr.right && expr.right.subquery) {
+        if (expr.operator === 'NOT IN' && select) {
             hints.push({
                 type: 'warning',
                 message: 'NOT IN with subquery may have unexpected NULL behavior',
@@ -465,6 +470,8 @@ function detectSubqueryConversionOpportunities(
                 severity: 'high'
             });
         }
+        if (expr.left && typeof expr.left === 'object') { analyzeSubquery(expr.left, context); }
+        if (expr.right && typeof expr.right === 'object' && !select) { analyzeSubquery(expr.right, context); }
     }
     
     // Analyze WHERE clause subqueries
@@ -475,8 +482,8 @@ function detectSubqueryConversionOpportunities(
     // Analyze SELECT list subqueries
     if (ast.columns && Array.isArray(ast.columns)) {
         ast.columns.forEach((col: any) => {
-            if (col.expr && col.expr.subquery) {
-                analyzeSubquery(col.expr.subquery, 'select');
+            if (col.expr && (col.expr.subquery || col.expr.ast)) {
+                analyzeSubquery(col.expr.subquery || col.expr, 'select');
             }
         });
     }
@@ -613,18 +620,19 @@ function detectNonSargableExpressions(
         // Check for function calls wrapping columns
         if (expr.type === 'function') {
             // Handle function name - it might be a string or an object
-            let funcName: string | null = null;
-            if (typeof expr.name === 'string') {
+            let funcName: string | null = unwrapIdentifierValue(expr.name)?.toUpperCase() || null;
+            if (!funcName && typeof expr.name === 'string') {
                 funcName = expr.name.toUpperCase();
-            } else if (expr.name && typeof expr.name === 'object' && expr.name.name) {
+            } else if (!funcName && expr.name && typeof expr.name === 'object' && expr.name.name) {
                 funcName = String(expr.name.name).toUpperCase();
-            } else if (expr.name) {
+            } else if (!funcName && expr.name) {
                 funcName = String(expr.name).toUpperCase();
             }
             
             if (!funcName) {return;}
             
-            const args = expr.args?.expr || expr.args;
+            const rawArgs = expr.args?.expr || expr.args;
+            const args = rawArgs?.type === 'expr_list' ? rawArgs.value?.[0] : Array.isArray(rawArgs) ? rawArgs[0] : rawArgs;
             
             if (args && args.type === 'column_ref') {
                 const columnName = extractColumnHintLabel(args) || 'column';
@@ -636,7 +644,7 @@ function detectNonSargableExpressions(
                     hints.push({
                         type: 'warning',
                         message: `Function ${funcName}() on column ${columnName} prevents index usage`,
-                        suggestion: `Rewrite as range condition: ${columnName} >= '2024-01-01' AND ${columnName} < '2025-01-01'`,
+                        suggestion: `Use an equivalent date range for ${columnName} matching the original predicate; verify the execution plan and any expression indexes`,
                         category: 'performance',
                         severity: 'high',
                         nodeId: undefined
@@ -792,7 +800,6 @@ function analyzeAggregatePerformance(
     
     let hasCountStar = false;
     let hasCountDistinct = false;
-    let groupByColumnCount = 0;
     
     ast.columns.forEach((col: any) => {
         if (col.expr && col.expr.type === 'aggr_func') {
@@ -821,7 +828,7 @@ function analyzeAggregatePerformance(
     // Check GROUP BY column count
     const groupByItems = getAstList(ast.groupby);
     if (groupByItems.length > 0) {
-        groupByColumnCount = groupByItems.length;
+        const groupByColumnCount = groupByItems.length;
         if (groupByColumnCount > 5) {
             hints.push({
                 type: 'warning',

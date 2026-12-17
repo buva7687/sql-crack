@@ -51,7 +51,6 @@ export type WorkspaceWebviewMessage =
     | { command: 'search'; filter: SearchFilter }
     | { command: 'clearSearch' }
     | { command: 'trackUxEvent'; event: string; metadata?: WorkspaceUxMetricMetadata }
-    | { command: 'toggleHelp' }
     | { command: 'toggleTheme' }
     | { command: 'export'; format: string }
     // File operations
@@ -62,23 +61,18 @@ export type WorkspaceWebviewMessage =
     | { command: 'visualizeFile'; filePath: string }
     // Lineage view switching
     | { command: 'switchToLineageView'; requestId?: WorkspaceRequestId }
-    | { command: 'switchToImpactView'; requestId?: WorkspaceRequestId }
+    | { command: 'switchToImpactView'; resetForm?: boolean; requestId?: WorkspaceRequestId }
     // Lineage analysis
-    | { command: 'getLineage'; nodeId: string; direction: 'upstream' | 'downstream' | 'both'; depth?: number; requestId?: WorkspaceRequestId }
     | { command: 'analyzeImpact'; type: 'table' | 'view' | 'column'; name: string; tableName?: string; nodeId?: string; changeType?: 'modify' | 'rename' | 'drop' | 'addColumn'; requestId?: WorkspaceRequestId }
     | { command: 'exploreTable'; tableName: string; nodeId?: string; requestId?: WorkspaceRequestId }
-    | { command: 'getColumnLineage'; tableName?: string; tableId?: string; columnName: string; requestId?: WorkspaceRequestId }
-    | { command: 'selectLineageNode'; nodeId: string }
     | { command: 'getUpstream'; nodeId?: string; depth?: number; nodeType?: string; filePath?: string; requestId?: WorkspaceRequestId }
     | { command: 'getDownstream'; nodeId?: string; depth?: number; nodeType?: string; filePath?: string; requestId?: WorkspaceRequestId }
     // Visual lineage graph
     | { command: 'getLineageGraph'; nodeId: string; nodeLabel?: string; nodeType?: string; depth?: number; direction?: 'both' | 'upstream' | 'downstream'; expandedNodes?: string[]; requestId?: WorkspaceRequestId }
     | { command: 'expandNodeColumns'; nodeId: string }
-    | { command: 'setLineageDirection'; nodeId: string; direction: 'both' | 'upstream' | 'downstream' }
     | { command: 'collapseNodeColumns'; nodeId: string }
     | { command: 'setLineageLegendVisibility'; visible: boolean }
     | { command: 'selectColumn'; tableId: string; columnName: string; requestId?: WorkspaceRequestId }
-    | { command: 'clearColumnSelection' }
     | { command: 'savePng'; data: string; filename: string }
     | { command: 'exportPngError'; error: string }
     // Node-specific export
@@ -93,7 +87,6 @@ export type WorkspaceHostMessage =
     | { command: 'showInGraphResult'; data: { query: string } }
     // Lineage results
     | { command: 'lineageOverviewResult'; data: { html: string; requestId?: WorkspaceRequestId } }
-    | { command: 'lineageResult'; data: { nodeId: string; direction: string; result: { nodes: LineageNodeResult[]; depth: number; pathCount: number } | null; requestId?: WorkspaceRequestId } }
     | { command: 'impactFormResult'; data: { html: string; requestId?: WorkspaceRequestId } }
     | { command: 'impactResult'; data: { report: ImpactReportResult; html: string; requestId?: WorkspaceRequestId } | (WorkspaceErrorPayload & { requestId?: WorkspaceRequestId }) }
     | { command: 'tableDetailResult'; data: { table?: LineageNodeResult; html?: string; error?: string; reason?: WorkspaceRecoveryReason; requestId?: WorkspaceRequestId } }
@@ -104,7 +97,6 @@ export type WorkspaceHostMessage =
     | { command: 'lineageGraphResult'; data: { html?: string; nodeId?: string; direction?: string; expandedNodes?: string[]; error?: string; reason?: WorkspaceRecoveryReason; requestId?: WorkspaceRequestId } }
     | { command: 'nodeColumnsResult'; data: { nodeId: string } }
     | { command: 'nodeCollapsedResult'; data: { nodeId: string } }
-    | { command: 'columnSelectionCleared' }
     // Export triggers
     | { command: 'exportPng' }
     | { command: 'exportPngClipboard' };

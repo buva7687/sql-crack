@@ -1,8 +1,10 @@
-import { astifySql, prepareSqlAst } from '../astUtils';
 import { Parser } from 'node-sql-parser';
 import type { FlowEdge, FlowNode, ParseResult, QueryStats, SqlDialect } from '../../types';
 import type { ParserContext } from '../context';
-import { findMatchingParen, stripSqlComments } from '../dialects/preprocessing';
+import { findMatchingParen, maskStringsAndComments, stripSqlComments } from '../dialects/preprocessing';
+import { collectDatabricksAnnotations, preprocessDatabricksSyntax, restoreDatabricksAst } from '../dialects/databricks';
+import { getParserGrammar } from '../../../shared/dialect';
+import { astifySql, prepareSqlAst } from '../astUtils';
 
 type GenIdFn = (prefix: string) => string;
 type ProcessSelectFn = (
@@ -183,14 +185,13 @@ function extractEndpoint(raw: string): ParsedEndpoint | null {
 
 function parseSelectAst(selectSql: string, dialect: SqlDialect): any | null {
     const parser = new Parser();
-    const parserDialect = dialect === 'Oracle'
-        ? 'PostgreSQL'
-        : dialect === 'Teradata'
-            ? 'MySQL'
-            : dialect;
+    const parserDialect = getParserGrammar(dialect);
 
+    const preparedSql = preprocessDatabricksSyntax(selectSql, dialect) ?? selectSql;
     try {
-        return prepareSqlAst(astifySql(parser, selectSql, parserDialect), selectSql, dialect);
+        const ast = prepareSqlAst(astifySql(parser, preparedSql, parserDialect), preparedSql, dialect);
+        if (dialect === 'Databricks') { restoreDatabricksAst(ast, collectDatabricksAnnotations(selectSql)); }
+        return ast;
     } catch {
         return null;
     }
@@ -208,8 +209,19 @@ function createApproximateQuerySource(
     const pattern = new RegExp(`\\b(?:FROM|JOIN)\\s+(${QUALIFIED_IDENTIFIER})`, 'giu');
     let match: RegExpExecArray | null;
 
+    // CTE names are not source tables.
+    const masked = maskStringsAndComments(stripped);
+    const cteNames = new Set<string>();
+    for (const cte of masked.matchAll(/(?:\bWITH\s+(?:RECURSIVE\s+)?|,\s*)([A-Za-z_][\w$]*|"[^"]*"|`[^`]*`)\s*(?:\([^()]*\)\s*)?AS\s*(?:(?:NOT\s+)?MATERIALIZED\s*)?\(/giu)) {
+        const nameStart = cte.index + cte[0].indexOf(cte[1]);
+        cteNames.add(normalizeIdentifier(stripped.slice(nameStart, nameStart + cte[1].length)).toLowerCase());
+    }
+
     while ((match = pattern.exec(stripped)) !== null) {
-        sources.add(normalizeIdentifier(match[1]));
+        const source = normalizeIdentifier(match[1]);
+        if (!cteNames.has(source.toLowerCase())) {
+            sources.add(source);
+        }
     }
 
     const resultNode = createResultNode(genId, 'SELECT', 'Approximated source query');
@@ -403,7 +415,7 @@ function parseCopyIntoStatement(args: TryParseBulkStatementArgs, strippedSql: st
     const sourceSpec = match[2].trim();
     const targetIsExternal = target.kind === 'external' || target.label.startsWith('@');
 
-    let sourceRootId: string | null = null;
+    let sourceRootId: string | null;
     if (sourceSpec.startsWith('(')) {
         const closeParen = findMatchingParen(sourceSpec, 0);
         if (closeParen === -1) {
@@ -568,13 +580,48 @@ function parseLoadDataStatement(args: TryParseBulkStatementArgs, strippedSql: st
     return finalizeResult(context, sql, nodes, edges);
 }
 
-function parseInsertOverwriteStatement(args: TryParseBulkStatementArgs, strippedSql: string): ParseResult | null {
+/**
+ * Split `WITH a AS (...) INSERT OVERWRITE t SELECT ...` into its CTE list and
+ * the INSERT OVERWRITE statement. Spark and Hive accept the CTEs first.
+ */
+function splitLeadingCtes(strippedSql: string): { ctes: string; statement: string } {
+    if (!/^WITH\b/i.test(strippedSql)) {
+        return { ctes: '', statement: strippedSql };
+    }
+    const masked = maskStringsAndComments(strippedSql);
+    const insert = /INSERT\s+OVERWRITE\b/iy;
+    let depth = 0;
+    for (let i = 0; i < masked.length; i++) {
+        const ch = masked[i];
+        if (ch === '(') { depth++; continue; }
+        if (ch === ')') { depth--; continue; }
+        if (depth !== 0 || (ch !== 'I' && ch !== 'i') || /[\w$]/.test(masked[i - 1] ?? '')) { continue; }
+        insert.lastIndex = i;
+        if (insert.test(masked)) {
+            return { ctes: strippedSql.slice(0, i).trim(), statement: strippedSql.slice(i) };
+        }
+    }
+    return { ctes: '', statement: strippedSql };
+}
+
+/** Put leading CTEs back in front of the query, merging with its own WITH list. */
+function prependCtes(ctes: string, querySql: string): string {
+    if (!ctes) {
+        return querySql;
+    }
+    const ownWith = /^WITH\s+(?:RECURSIVE\s+)?/i.exec(querySql);
+    return ownWith ? `${ctes}, ${querySql.slice(ownWith[0].length)}` : `${ctes} ${querySql}`;
+}
+
+function parseInsertOverwriteStatement(args: TryParseBulkStatementArgs, fullSql: string): ParseResult | null {
     const { context, sql, genId, processSelect } = args;
+    const { ctes, statement: strippedSql } = splitLeadingCtes(fullSql);
     if (!/^INSERT\s+OVERWRITE\b/i.test(strippedSql)) {
         return null;
     }
 
-    const tableMatch = strippedSql.match(/^INSERT\s+OVERWRITE\s+TABLE\s+([^\s(]+)\s+([\s\S]+)$/i);
+    // Spark makes TABLE optional and allows a static PARTITION (...) spec.
+    const tableMatch = strippedSql.match(/^INSERT\s+OVERWRITE\s+(?:TABLE\s+)?(?!(?:LOCAL\s+)?DIRECTORY\b)([^\s(]+)\s*(?:PARTITION\s*\([^)]*\)\s*)?(?:IF\s+NOT\s+EXISTS\s+)?([\s\S]+)$/i);
     const directoryMatch = strippedSql.match(/^INSERT\s+OVERWRITE\s+(?:LOCAL\s+)?DIRECTORY\s+('(?:''|[^'])*'|"(?:[^"]|"")*"|\S+)\s+([\s\S]+)$/i);
 
     const nodes: FlowNode[] = [];
@@ -582,7 +629,7 @@ function parseInsertOverwriteStatement(args: TryParseBulkStatementArgs, stripped
 
     if (tableMatch) {
         const targetTable = normalizeIdentifier(tableMatch[1]);
-        const querySql = tableMatch[2].trim();
+        const querySql = prependCtes(ctes, tableMatch[2].trim());
         const sourceRootId = attachQuerySource(context, querySql, context.dialect, nodes, edges, genId, processSelect);
         const targetNode = ensureTableNode(nodes, genId, targetTable, {
             description: 'INSERT OVERWRITE target table',
@@ -611,7 +658,7 @@ function parseInsertOverwriteStatement(args: TryParseBulkStatementArgs, stripped
             return null;
         }
 
-        const querySql = directoryMatch[2].trim();
+        const querySql = prependCtes(ctes, directoryMatch[2].trim());
         const sourceRootId = attachQuerySource(context, querySql, context.dialect, nodes, edges, genId, processSelect);
         const destinationNode = ensureTableNode(nodes, genId, destination.label, {
             description: 'INSERT OVERWRITE destination',

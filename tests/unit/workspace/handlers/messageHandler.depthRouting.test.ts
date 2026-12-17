@@ -26,38 +26,20 @@ function createContext(overrides: Record<string, unknown> = {}) {
     const base = {
         panel: { webview: { postMessage } },
         getCurrentGraph: jest.fn(() => null),
-        setCurrentGraph: jest.fn(),
         getCurrentView: jest.fn(() => 'graph'),
         setCurrentView: jest.fn(),
-        getCurrentSearchFilter: jest.fn(() => ({ query: '', useRegex: false, caseSensitive: false })),
         setCurrentSearchFilter: jest.fn(),
         getCurrentGraphMode: jest.fn(() => 'tables'),
         setCurrentGraphMode: jest.fn(),
-        getShowHelp: jest.fn(() => false),
-        setShowHelp: jest.fn(),
         getLineageGraph: jest.fn(() => createLineageGraph()),
-        setLineageGraph: jest.fn(),
-        getLineageBuilder: jest.fn(() => null),
-        setLineageBuilder: jest.fn(),
         getFlowAnalyzer: jest.fn(() => null),
-        setFlowAnalyzer: jest.fn(),
         getImpactAnalyzer: jest.fn(() => null),
-        setImpactAnalyzer: jest.fn(),
         getColumnLineageTracker: jest.fn(() => columnLineageTracker),
-        setColumnLineageTracker: jest.fn(),
-        getSelectedLineageNode: jest.fn(() => null),
-        setSelectedLineageNode: jest.fn(),
         getCurrentImpactReport: jest.fn(() => null),
         setCurrentImpactReport: jest.fn(),
-        getCurrentFlowResult: jest.fn(() => null),
-        setCurrentFlowResult: jest.fn(),
-        getLineageLegendVisible: jest.fn(() => true),
         setLineageLegendVisible: jest.fn(),
-        getLineageDetailNodeId: jest.fn(() => null),
         setLineageDetailNodeId: jest.fn(),
-        getLineageDetailDirection: jest.fn(() => 'both'),
         setLineageDetailDirection: jest.fn(),
-        getLineageDetailExpandedNodes: jest.fn(() => []),
         setLineageDetailExpandedNodes: jest.fn(),
         getTableExplorer: jest.fn(),
         getLineageView: jest.fn(() => lineageView),
@@ -65,10 +47,8 @@ function createContext(overrides: Record<string, unknown> = {}) {
         getDefaultLineageDepth: jest.fn(() => 7),
         getIsDarkTheme: jest.fn(() => true),
         setIsDarkTheme: jest.fn(),
-        getIsRebuilding: jest.fn(() => false),
         getHasPendingIndexChanges: jest.fn(() => false),
         renderCurrentView: jest.fn(),
-        getWebviewHtml: jest.fn(),
         getThemeCss: jest.fn(),
         buildIndexWithProgress: jest.fn(),
         rebuildAndRenderGraph: jest.fn(),
@@ -87,82 +67,6 @@ function createContext(overrides: Record<string, unknown> = {}) {
 describe('MessageHandler depth and column lineage routing', () => {
     beforeEach(() => {
         jest.clearAllMocks();
-    });
-
-    it('uses tableId fallback when getColumnLineage is invoked without tableName', async () => {
-        const { context, columnLineageTracker, postMessage } = createContext();
-        const handler = new MessageHandler(context);
-
-        await handler.handleMessage({
-            command: 'getColumnLineage',
-            tableId: 'table:orders',
-            columnName: 'customer_id',
-        });
-
-        expect(columnLineageTracker.getFullColumnLineage).toHaveBeenCalledWith(
-            expect.any(Object),
-            'orders',
-            'customer_id'
-        );
-        expect(postMessage).toHaveBeenCalledWith(expect.objectContaining({
-            command: 'columnLineageResult',
-            data: expect.objectContaining({
-                tableName: 'orders',
-                columnName: 'customer_id',
-            }),
-        }));
-    });
-
-    it('normalizes getColumnLineage result shape to tableId + full lineage paths', async () => {
-        const lineagePath = {
-            depth: 1,
-            nodes: [{ id: 'column:orders.customer_id', name: 'customer_id', type: 'column' }],
-            edges: [],
-        };
-        const columnLineageTracker = {
-            getFullColumnLineage: jest.fn(() => ({ upstream: [lineagePath], downstream: [] })),
-        };
-        const lineageGraph = {
-            nodes: new Map([
-                ['table:orders', { id: 'table:orders', type: 'table', name: 'orders', metadata: {} }],
-            ]),
-            edges: [],
-            columnEdges: [],
-            getUpstream: jest.fn(),
-            getDownstream: jest.fn(),
-            getColumnLineage: jest.fn(),
-        };
-        const { context, postMessage } = createContext({
-            getLineageGraph: jest.fn(() => lineageGraph),
-            getColumnLineageTracker: jest.fn(() => columnLineageTracker),
-        });
-        const handler = new MessageHandler(context);
-
-        await handler.handleMessage({
-            command: 'getColumnLineage',
-            tableName: 'orders',
-            columnName: 'customer_id',
-        });
-
-        expect(columnLineageTracker.getFullColumnLineage).toHaveBeenCalledWith(
-            lineageGraph,
-            'table:orders',
-            'customer_id'
-        );
-        expect(postMessage).toHaveBeenCalledWith(expect.objectContaining({
-            command: 'columnLineageResult',
-            data: expect.objectContaining({
-                tableId: 'table:orders',
-                tableName: 'orders',
-                columnName: 'customer_id',
-                upstream: expect.arrayContaining([
-                    expect.objectContaining({
-                        depth: 1,
-                        nodes: expect.any(Array),
-                    }),
-                ]),
-            }),
-        }));
     });
 
     it('falls back to configured default depth when getLineageGraph depth is invalid', async () => {
@@ -308,25 +212,6 @@ describe('MessageHandler depth and column lineage routing', () => {
         }));
     });
 
-    it('uses configured default depth for setLineageDirection rerenders', async () => {
-        const { context, lineageView } = createContext({
-            getDefaultLineageDepth: jest.fn(() => 11),
-        });
-        const handler = new MessageHandler(context);
-
-        await handler.handleMessage({
-            command: 'setLineageDirection',
-            nodeId: 'table:orders',
-            direction: 'upstream',
-        });
-
-        expect(lineageView.generateLineageGraphView).toHaveBeenCalledWith(
-            expect.any(Object),
-            'table:orders',
-            expect.objectContaining({ depth: 11, direction: 'upstream' })
-        );
-    });
-
     it('excludes external nodes when requesting lineage traversal', async () => {
         const flowAnalyzer = {
             getUpstream: jest.fn(() => ({ nodes: [], edges: [], paths: [], depth: 0 })),
@@ -337,47 +222,11 @@ describe('MessageHandler depth and column lineage routing', () => {
         });
         const handler = new MessageHandler(context);
 
-        await handler.handleMessage({
-            command: 'getLineage',
-            nodeId: 'table:orders',
-            direction: 'both',
-            depth: 4,
-        });
+        await handler.handleMessage({ command: 'getUpstream', nodeId: 'table:orders', depth: 4 });
+        await handler.handleMessage({ command: 'getDownstream', nodeId: 'table:orders', depth: 4 });
 
         expect(flowAnalyzer.getUpstream).toHaveBeenCalledWith('table:orders', { maxDepth: 4, excludeExternal: true });
         expect(flowAnalyzer.getDownstream).toHaveBeenCalledWith('table:orders', { maxDepth: 4, excludeExternal: true });
-    });
-
-    it('threads request ids through getLineage results for stale-response protection', async () => {
-        const flowAnalyzer = {
-            getUpstream: jest.fn(() => ({
-                nodes: [{ id: 'table:orders', name: 'orders', type: 'table', filePath: '/repo/orders.sql', lineNumber: 3 }],
-                edges: [],
-                paths: [],
-                depth: 1,
-            })),
-            getDownstream: jest.fn(() => ({ nodes: [], edges: [], paths: [], depth: 0 })),
-        };
-        const { context, postMessage } = createContext({
-            getFlowAnalyzer: jest.fn(() => flowAnalyzer),
-        });
-        const handler = new MessageHandler(context);
-
-        await handler.handleMessage({
-            command: 'getLineage',
-            nodeId: 'table:orders',
-            direction: 'upstream',
-            requestId: 23,
-        } as any);
-
-        expect(postMessage).toHaveBeenCalledWith(expect.objectContaining({
-            command: 'lineageResult',
-            data: expect.objectContaining({
-                requestId: 23,
-                nodeId: 'table:orders',
-                direction: 'upstream',
-            }),
-        }));
     });
 
     it('sends a warning when selecting a column for a table missing from lineage index', async () => {
@@ -414,6 +263,54 @@ describe('MessageHandler depth and column lineage routing', () => {
                 warning: expect.stringContaining('not available in the lineage index yet'),
             }),
         }));
+    });
+
+    it('traces a selected column and posts its lineage with the table identity and rendered view', async () => {
+        const lineagePath = {
+            depth: 1,
+            nodes: [{ id: 'column:raw_orders.customer_id', name: 'customer_id', type: 'column' }],
+            edges: [],
+        };
+        const columnLineageTracker = {
+            getFullColumnLineage: jest.fn(() => ({ upstream: [lineagePath], downstream: [] })),
+        };
+        const lineageGraph = {
+            nodes: new Map([
+                ['table:orders', { id: 'table:orders', type: 'table', name: 'orders', metadata: {} }],
+            ]),
+            edges: [],
+            columnEdges: [],
+            getUpstream: jest.fn(),
+            getDownstream: jest.fn(),
+            getColumnLineage: jest.fn(),
+        };
+        const { context, postMessage, lineageView } = createContext({
+            getColumnLineageTracker: jest.fn(() => columnLineageTracker),
+            getLineageGraph: jest.fn(() => lineageGraph),
+        });
+        const handler = new MessageHandler(context);
+
+        await handler.handleMessage({
+            command: 'selectColumn',
+            tableId: 'table:orders',
+            columnName: 'customer_id',
+            requestId: 9,
+        } as any);
+
+        expect(columnLineageTracker.getFullColumnLineage).toHaveBeenCalledWith(lineageGraph, 'table:orders', 'customer_id');
+        expect(lineageView.generateColumnLineageView).toHaveBeenCalledWith({ upstream: [lineagePath], downstream: [] });
+        expect(postMessage).toHaveBeenCalledWith({
+            command: 'columnLineageResult',
+            data: {
+                tableId: 'table:orders',
+                tableName: 'orders',
+                columnName: 'customer_id',
+                upstream: [lineagePath],
+                downstream: [],
+                html: '<div>column-lineage</div>',
+                requestId: 9,
+            },
+        });
     });
 
     it('routes lineage legend visibility changes to panel state setter', async () => {

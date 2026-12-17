@@ -1,8 +1,11 @@
-import { astifySql, prepareSqlAst } from '../astUtils';
 import { Parser } from 'node-sql-parser';
 import type { FlowEdge, FlowNode, ParseResult, QueryStats, SqlDialect } from '../../types';
 import type { ParserContext } from '../context';
 import { findMatchingParen, maskStringsAndComments, stripSqlComments } from '../dialects/preprocessing';
+import { preprocessDatabricksSyntax } from '../dialects/databricks';
+import { getParserGrammar } from '../../../shared/dialect';
+import { blankPostgresOnly } from '../../../shared';
+import { astifySql, prepareSqlAst } from '../astUtils';
 
 export type GenIdFn = (prefix: string) => string;
 type ProcessSelectFn = (
@@ -96,8 +99,9 @@ function splitTopLevelComma(input: string): string[] {
 }
 
 function parseSelectAst(selectSql: string, dialect: SqlDialect = 'PostgreSQL'): any | null {
+    const preparedSql = preprocessDatabricksSyntax(selectSql, dialect) ?? selectSql;
     try {
-        return prepareSqlAst(astifySql(SELECT_PARSER, selectSql, dialect), selectSql, dialect);
+        return prepareSqlAst(astifySql(SELECT_PARSER, preparedSql, getParserGrammar(dialect)), preparedSql, dialect);
     } catch {
         return null;
     }
@@ -449,7 +453,7 @@ export function tryParseCompatibleDeleteStatement(args: TryParseCompatibleDelete
         return null;
     }
 
-    const commentStripped = stripSqlComments(sql).trim();
+    const commentStripped = stripSqlComments(blankPostgresOnly(sql)).trim();
     if (!/^DELETE\s+FROM\b/i.test(commentStripped) || !/\bUSING\b/i.test(commentStripped)) {
         return null;
     }
@@ -469,7 +473,7 @@ export function tryParseCompatibleDeleteStatement(args: TryParseCompatibleDelete
     const nodes: FlowNode[] = [];
     const edges: FlowEdge[] = [];
 
-    let sourceRootId: string | null = null;
+    let sourceRootId: string | null;
     const syntheticSelect = `SELECT * FROM ${usingClause}`;
     const syntheticAst = parseSelectAst(syntheticSelect, context.dialect);
     if (syntheticAst) {

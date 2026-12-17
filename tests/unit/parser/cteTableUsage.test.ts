@@ -6,7 +6,7 @@ top_rows AS (SELECT r.id FROM recent r JOIN customers c ON r.id = c.id)
 SELECT * FROM top_rows t JOIN recent x ON t.id = x.id`;
 
 describe('Tables Used excludes CTE names', () => {
-    it.each(['PostgreSQL', 'MySQL', 'Snowflake', 'BigQuery', 'TransactSQL'] as SqlDialect[])(
+    it.each(['PostgreSQL', 'MySQL', 'Snowflake', 'BigQuery', 'TransactSQL', 'Databricks'] as SqlDialect[])(
         'lists only physical tables in %s',
         dialect => {
             const result = parseSql(CTE_SQL, dialect);

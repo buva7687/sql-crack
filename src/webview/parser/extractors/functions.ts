@@ -19,33 +19,6 @@ export interface ExtractFunctionsOptions {
     trackFunctionUsage?: TrackFunctionUsageFn;
 }
 
-export function extractWindowFunctions(columns: any): string[] {
-    if (!columns || !Array.isArray(columns)) { return []; }
-
-    const windowFuncs: string[] = [];
-    for (const col of columns) {
-        if (col.expr?.over) {
-            let funcName = 'WINDOW';
-            const expr = col.expr;
-            if (typeof expr.name === 'string') {
-                funcName = expr.name;
-            } else if (expr.name?.name && typeof expr.name.name === 'string') {
-                funcName = expr.name.name;
-            } else if (expr.name?.value && typeof expr.name.value === 'string') {
-                funcName = expr.name.value;
-            }
-
-            const partitionBy = col.expr.over?.partitionby?.map((p: any) => p.column || p.expr?.column).join(', ');
-            let desc = `${funcName}()`;
-            if (partitionBy) {
-                desc += ` OVER(PARTITION BY ${partitionBy})`;
-            }
-            windowFuncs.push(desc);
-        }
-    }
-    return windowFuncs;
-}
-
 export function extractWindowFunctionDetails(
     columns: any,
     dialect: SqlDialect = 'MySQL',

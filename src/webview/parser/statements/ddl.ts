@@ -6,6 +6,8 @@ import type {
     FlowNode
 } from '../../types';
 import { createFreshContext, type ParserContext } from '../context';
+import { containsDataStatement } from '../../../shared';
+import { maskStringsAndComments } from '../dialects/preprocessing';
 import { formatExpressionFromAst, getAstString } from '../extractors/columns';
 import { stripLeadingComments } from '../validation/splitting';
 
@@ -46,7 +48,10 @@ function extractIdentifierName(node: any): string | null {
         return parts.length > 0 ? parts.join('.') : null;
     }
 
-    const db = extractIdentifierName(node.db || node.schema);
+    // Three-part names carry `catalog` and `schema`; `db` then repeats the catalog.
+    const catalog = extractIdentifierName(node.catalog);
+    const schema = extractIdentifierName(node.schema);
+    const db = catalog && schema ? `${catalog}.${schema}` : extractIdentifierName(node.db || node.schema);
     const table = extractIdentifierName(node.table || node.view || node.name);
     if (db && table) {
         return `${db}.${table}`;
@@ -396,7 +401,7 @@ export function getStatementPresentation(stmt: any, statementType: string): Stat
             : `Create ${keyword.toLowerCase()}`;
     } else if (statementType === 'alter') {
         const keyword = stmt.keyword ? String(stmt.keyword).toUpperCase() : 'TABLE';
-        objectName = getObjectNames(stmt.table)[0] || '';
+        objectName = getObjectNames(stmt.table || stmt.view)[0] || '';
         label = objectName ? `ALTER ${keyword} ${objectName}` : `ALTER ${keyword}`;
         description = objectName
             ? `Alter ${keyword.toLowerCase()}: ${objectName}`
@@ -505,6 +510,7 @@ export function tryProcessDdlStatement(
                 ...getCreateTableOptionDetails(stmt)
             ];
             const referenceTables = collectReferenceTablesFromDefinitions(Array.isArray(stmt.create_definitions) ? stmt.create_definitions : []);
+            referenceTables.push(...getObjectNames(stmt.like?.table));
 
             nodes.push({
                 id: rootId,
@@ -525,6 +531,13 @@ export function tryProcessDdlStatement(
     }
 
     if (context.statementType === 'alter') {
+        if (stmt.keyword === 'view' && stmt.select && objectName) {
+            const sourceId = processSelect(context, stmt.select, nodes, edges);
+            nodes.push({ id: rootId, type: 'result', label: `ALTER VIEW ${objectName}`, description: `Alter view: ${objectName}`,
+                accessMode: 'write', operationType: 'ALTER', x: 0, y: 0, width: 220, height: 60 });
+            if (sourceId) { edges.push({ id: genId('e'), source: sourceId, target: rootId }); }
+            return rootId;
+        }
         const targetNames = getObjectNames(stmt.table);
         const targetName = targetNames[0] || objectName;
         if (!targetName) {
@@ -656,14 +669,26 @@ export function tryProcessDdlStatement(
     return null;
 }
 
-export const tryProcessCreateStatement = tryProcessDdlStatement;
-
 const SESSION_COMMAND_PATTERNS: Array<{
     pattern: RegExp;
     type: string;
     description: (match: RegExpMatchArray) => string;
     dialects?: string[];
 }> = [
+    // Databricks maintenance and catalog commands. They act on one table and
+    // read or write no other relation, so they render as a single node.
+    { pattern: /^OPTIMIZE\s+(\S+)(?:\s+WHERE\s+[\s\S]*?)?(?:\s+ZORDER\s+BY\s*\(([^)]*)\))?\s*$/i, type: 'OPTIMIZE', description: (m) => `Optimize table: ${m[1]}${m[2] ? ` (Z-order by ${m[2].trim()})` : ''}`, dialects: ['Databricks'] },
+    { pattern: /^VACUUM\s+(\S+)/i, type: 'VACUUM', description: (m) => `Vacuum table: ${m[1]}`, dialects: ['Databricks'] },
+    { pattern: /^ANALYZE\s+TABLE\s+(\S+)/i, type: 'ANALYZE TABLE', description: (m) => `Compute statistics: ${m[1]}`, dialects: ['Databricks'] },
+    { pattern: /^REFRESH\s+(STREAMING\s+TABLE|MATERIALIZED\s+VIEW|TABLE|FOREIGN\s+(?:CATALOG|SCHEMA|TABLE))\s+(\S+)/i, type: 'REFRESH', description: (m) => `Refresh ${m[1].toLowerCase().replace(/\s+/g, ' ')}: ${m[2]}`, dialects: ['Databricks'] },
+    // CACHE TABLE t ... AS SELECT reads other tables and is parsed as a CREATE TABLE ... AS.
+    { pattern: /^CACHE\s+(?:LAZY\s+)?TABLE\s+((?:`[^`]*`|"[^"]*"|[^\s(;`"])+)(?:\s+OPTIONS\s*\([^)]*\))?\s*;?\s*$/i, type: 'CACHE TABLE', description: (m) => `Cache table: ${m[1]}`, dialects: ['Databricks'] },
+    { pattern: /^UNCACHE\s+TABLE\s+(?:IF\s+EXISTS\s+)?(\S+)/i, type: 'UNCACHE TABLE', description: (m) => `Uncache table: ${m[1]}`, dialects: ['Databricks'] },
+    { pattern: /^RESTORE\s+TABLE\s+(\S+)\s+TO\s+(VERSION|TIMESTAMP)\s+AS\s+OF\s+(.+)/i, type: 'RESTORE TABLE', description: (m) => `Restore ${m[1]} to ${m[2].toLowerCase()} ${m[3].trim()}`, dialects: ['Databricks'] },
+    { pattern: /^CONVERT\s+TO\s+DELTA\s+(\S+)/i, type: 'CONVERT TO DELTA', description: (m) => `Convert to Delta: ${m[1]}`, dialects: ['Databricks'] },
+    { pattern: /^(?:FSCK|MSCK)\s+REPAIR\s+TABLE\s+(\S+)/i, type: 'REPAIR TABLE', description: (m) => `Repair table: ${m[1]}`, dialects: ['Databricks'] },
+    { pattern: /^(?:DESCRIBE|DESC)\s+(HISTORY|DETAIL)\s+(\S+)/i, type: 'DESCRIBE', description: (m) => `Describe ${m[1].toLowerCase()}: ${m[2]}`, dialects: ['Databricks'] },
+    { pattern: /^USE\s+(CATALOG|SCHEMA)\s+(\S+)/i, type: 'USE', description: (m) => `Switch to ${m[1].toLowerCase()}: ${m[2]}`, dialects: ['Databricks'] },
     { pattern: /^USE\s+WAREHOUSE\s+(\S+)/i, type: 'USE WAREHOUSE', description: (m) => `Switch to warehouse: ${m[1]}`, dialects: ['Snowflake'] },
     { pattern: /^USE\s+DATABASE\s+(\S+)/i, type: 'USE DATABASE', description: (m) => `Switch to database: ${m[1]}` },
     { pattern: /^USE\s+SCHEMA\s+(\S+)/i, type: 'USE SCHEMA', description: (m) => `Switch to schema: ${m[1]}` },
@@ -681,6 +706,7 @@ const SESSION_COMMAND_PATTERNS: Array<{
     { pattern: /^PRINT\s+(.+)/i, type: 'PRINT', description: (m) => `Print: ${m[1]}`, dialects: ['TransactSQL'] },
     { pattern: /^DECLARE\s+(.+)/i, type: 'DECLARE', description: (m) => `Declare: ${m[1]}` },
     { pattern: /^GO\s*$/i, type: 'GO', description: () => 'Batch separator', dialects: ['TransactSQL'] },
+    { pattern: /^END(?:\s+(?:TRY|CATCH))?\s*;?\s*$/i, type: 'END', description: () => 'End block', dialects: ['TransactSQL'] },
     { pattern: /^\\(\w+)\s*(.*)/i, type: 'PSQL COMMAND', description: (m) => `psql: \\${m[1]} ${m[2]}`, dialects: ['PostgreSQL'] },
     { pattern: /^LISTEN\s+(\S+)/i, type: 'LISTEN', description: (m) => `Listen to channel: ${m[1]}`, dialects: ['PostgreSQL'] },
     { pattern: /^NOTIFY\s+(\S+)/i, type: 'NOTIFY', description: (m) => `Notify channel: ${m[1]}`, dialects: ['PostgreSQL'] },
@@ -727,12 +753,18 @@ const SESSION_COMMAND_PATTERNS: Array<{
     { pattern: /^\/\*[\s\S]*\*\/$/i, type: 'COMMENT', description: () => 'SQL block comment' },
 ];
 
+function hasEmbeddedDataStatement(sql: string): boolean {
+    if (!/^(?:EXPLAIN|BEGIN|DECLARE|EXEC(?:UTE)?|PRINT|USE|COMMIT|ROLLBACK)\b/i.test(sql)) { return false; }
+    return containsDataStatement(maskStringsAndComments(sql));
+}
+
 export function tryParseSessionCommand(
     context: ParserContext,
     sql: string,
     genId: (prefix: string) => string
 ): ParseResult | null {
     const trimmedSql = stripLeadingComments(sql);
+    if (hasEmbeddedDataStatement(trimmedSql)) { return null; }
 
     for (const cmd of SESSION_COMMAND_PATTERNS) {
         const match = trimmedSql.match(cmd.pattern);
@@ -776,6 +808,7 @@ export function tryParseSessionCommand(
 
 export function getSessionCommandInfo(sql: string, dialect: SqlDialect): { type: string; description: string } | null {
     const trimmedSql = stripLeadingComments(sql);
+    if (hasEmbeddedDataStatement(trimmedSql)) { return null; }
 
     for (const cmd of SESSION_COMMAND_PATTERNS) {
         const match = trimmedSql.match(cmd.pattern);

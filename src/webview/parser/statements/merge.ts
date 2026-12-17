@@ -1,14 +1,14 @@
 import type { FlowEdge, FlowNode, ParseResult, QueryStats, SqlDialect } from '../../types';
 import { regexFallbackParse } from '../dialects/fallback';
 import { findMatchingParen, maskStringsAndComments } from '../dialects/preprocessing';
-import { extractMergeOnCondition } from '../mergeCondition';
-import { stripSqlComments } from '../../../shared/stringUtils';
+import { blankPostgresOnly, dialectSupportsBackslashEscapes, dialectSupportsHashComments, maskSqlCommentsPreservingPositions } from '../../../shared';
+import { findMergeStart } from '../../../shared/mergeSyntax';
 
-const MERGE_COMPATIBILITY_DIALECTS: SqlDialect[] = ['TransactSQL', 'Oracle', 'Snowflake', 'BigQuery', 'Teradata', 'PostgreSQL'];
-const IDENTIFIER_PART = '[\\p{L}\\p{N}_$]+';
+const MERGE_COMPATIBILITY_DIALECTS: SqlDialect[] = ['TransactSQL', 'Oracle', 'Snowflake', 'BigQuery', 'Teradata', 'PostgreSQL', 'Databricks'];
+const IDENTIFIER_PART = '#{0,2}[\\p{L}\\p{N}_$]+';
 const QUOTED_IDENTIFIER = "(?:`[^`]+`|\"[^\"]+\"|\\[[^\\]]+\\]|'[^']+')";
 const IDENTIFIER = `(?:${QUOTED_IDENTIFIER}|${IDENTIFIER_PART})`;
-const QUALIFIED_IDENTIFIER = `${IDENTIFIER}(?:\\.${IDENTIFIER})*`;
+const QUALIFIED_IDENTIFIER = `${IDENTIFIER}(?:\\.{1,2}${IDENTIFIER})*`;
 const IDENTIFIER_WRAPPER_PATTERN = /[`"'\[\]]/g;
 
 let mergeIdCounter = 0;
@@ -51,109 +51,108 @@ function createTableNode(label: string, accessMode?: FlowNode['accessMode'], ope
     };
 }
 
-function extractWhenClauses(sql: string): string[] {
-    const clauses: string[] = [];
-    const whenRegex = /\bWHEN\s+(MATCHED|NOT\s+MATCHED(?:\s+BY\s+(?:TARGET|SOURCE))?)(?:\s+AND\s+[\s\S]*?)?\s+THEN\s+(\w+)/gi;
-    let match: RegExpExecArray | null;
-
-    while ((match = whenRegex.exec(sql)) !== null) {
-        clauses.push(`${match[1].replace(/\s+/g, ' ').toUpperCase()} -> ${match[2].toUpperCase()}`);
-    }
-
-    return clauses;
-}
-
-function extractUpdateColumns(sql: string): string[] {
-    const updateCols: string[] = [];
-    const setMatch = sql.match(/UPDATE\s+SET\s+([\s\S]+?)(?=\bWHEN\b|$)/i);
-    if (!setMatch) {
-        return updateCols;
-    }
-
-    const assignments = setMatch[1].split(',');
-    for (const assignment of assignments) {
-        const colMatch = assignment.trim().match(/(?:\w+\.)?(\w+)\s*=/);
-        if (colMatch) {
-            updateCols.push(colMatch[1]);
+/** Keep original offsets while hiding parentheses contents and CASE expressions. */
+function maskNestedExpressions(masked: string): string {
+    const characters = masked.split('');
+    let parentheses = 0;
+    let cases = 0;
+    let start = 0;
+    for (const token of masked.matchAll(/\b(?:CASE|END)\b|[()]/gi)) {
+        const wasNested = parentheses > 0 || cases > 0;
+        switch (token[0].toUpperCase()) {
+            case '(':
+                parentheses++;
+                break;
+            case ')':
+                parentheses = Math.max(0, parentheses - 1);
+                break;
+            case 'CASE':
+                if (parentheses === 0) { cases++; }
+                break;
+            case 'END':
+                if (parentheses === 0) { cases = Math.max(0, cases - 1); }
+                break;
         }
+        const isNested = parentheses > 0 || cases > 0;
+        if (!wasNested && isNested) { start = token.index + token[0].length; }
+        if (wasNested && !isNested) { characters.fill(' ', start, token.index); }
     }
-    return updateCols;
+    if (parentheses > 0 || cases > 0) { characters.fill(' ', start); }
+    return characters.join('');
 }
 
-function extractInsertColumns(sql: string): string[] {
-    const insertMatch = sql.match(/\bINSERT\s*\(([^)]+)\)/i);
-    if (!insertMatch) {
-        return [];
+function splitMergeList(sql: string, masked: string): string[] {
+    const items: string[] = [];
+    let start = 0;
+    for (const comma of maskNestedExpressions(masked).matchAll(/,/g)) {
+        items.push(sql.slice(start, comma.index).trim());
+        start = comma.index + 1;
     }
-    return insertMatch[1].split(',').map(column => column.trim()).filter(Boolean);
+    items.push(sql.slice(start).trim());
+    return items.filter(Boolean);
 }
 
-function extractSourceTablesFromSubquery(sql: string): string[] {
-    const masked = maskStringsAndComments(sql);
+function formatMergeCondition(sql: string, masked: string): string {
+    // Each masked gap can include a quoted token. Keep its original content
+    // and collapse only the SQL whitespace around it.
+    return masked.replace(/\s+/g, (gap, index: number) => {
+        const original = sql.slice(index, index + gap.length);
+        const value = original.trim();
+        if (!value) { return ' '; }
+        return (/^\s/.test(original) ? ' ' : '') + value + (/\s$/.test(original) ? ' ' : '');
+    }).trim();
+}
+
+function readMergeSourceTables(sql: string, masked: string, sourceStart: number): string[] {
+    const readTable = new RegExp('^(' + QUALIFIED_IDENTIFIER + ')', 'iu');
+    if (masked[sourceStart] !== '(') {
+        const direct = readTable.exec(sql.slice(sourceStart));
+        return direct ? [normalizeObjectName(direct[1])] : [];
+    }
+
+    const sourceEnd = findMatchingParen(masked, sourceStart);
+    if (sourceEnd === -1) { return []; }
+    const bodyStart = sourceStart + 1;
+    const body = maskNestedExpressions(masked.slice(bodyStart, sourceEnd));
     const sourceTables = new Set<string>();
-    let depth = 0;
-
-    for (let index = 0; index < masked.length; index++) {
-        const char = masked[index];
-        if (char === '(') {
-            depth++;
-            continue;
-        }
-        if (char === ')') {
-            depth = Math.max(0, depth - 1);
-            continue;
-        }
-        if (depth !== 0) {
-            continue;
-        }
-
-        const remainder = masked.substring(index);
-        const keywordMatch = remainder.match(/^(FROM|JOIN)\b/i);
-        if (!keywordMatch) {
-            continue;
-        }
-
-        let pos = index + keywordMatch[0].length;
-        while (pos < masked.length && /\s/.test(masked[pos])) {
-            pos++;
-        }
-
-        const identifierMatch = sql.substring(pos).match(new RegExp(`^(${QUALIFIED_IDENTIFIER})`, 'iu'));
-        if (identifierMatch) {
-            sourceTables.add(normalizeObjectName(identifierMatch[1]));
-        }
-
-        index = pos - 1;
+    for (const keyword of body.matchAll(/\b(?:FROM|JOIN)\b/gi)) {
+        const identifier = readTable.exec(sql.slice(bodyStart + keyword.index + keyword[0].length).trimStart());
+        if (identifier) { sourceTables.add(normalizeObjectName(identifier[1])); }
     }
-
-    return Array.from(sourceTables);
+    return [...sourceTables];
 }
 
-function extractMergeSourceTables(sql: string): string[] {
-    const usingMatch = /\bUSING\b/gi.exec(sql);
-    if (!usingMatch) {
-        return [];
-    }
-
-    let pos = usingMatch.index + usingMatch[0].length;
-    while (pos < sql.length && /\s/.test(sql[pos])) {
-        pos++;
-    }
-
-    if (sql[pos] === '(') {
-        const closePos = findMatchingParen(sql, pos);
-        if (closePos === -1) {
-            return [];
+function readMergeActions(sql: string, masked: string, topLevel: string, offset: number): string[] {
+    const actions = [...topLevel.matchAll(/\bWHEN\s+(MATCHED|NOT\s+MATCHED(?:\s+BY\s+(?:TARGET|SOURCE))?)(?:\s+AND\s+[\s\S]*?)?\s+THEN\s+(UPDATE|INSERT|DELETE|DO)\b/gi)];
+    const details = actions.map(action => action[1].replace(/\s+/g, ' ').toUpperCase() + ' -> ' + action[2].toUpperCase());
+    const updateCols: string[] = [];
+    const insertCols: string[] = [];
+    for (const [index, action] of actions.entries()) {
+        const bodyStart = offset + action.index + action[0].length;
+        const bodyEnd = offset + (actions[index + 1]?.index ?? topLevel.length);
+        const body = masked.slice(bodyStart, bodyEnd);
+        if (action[2].toUpperCase() === 'UPDATE') {
+            const set = /^\s+SET\b/i.exec(body);
+            if (!set) { continue; }
+            const assignmentsStart = bodyStart + set[0].length;
+            const column = new RegExp('^(' + QUALIFIED_IDENTIFIER + ')\\s*=', 'iu');
+            for (const assignment of splitMergeList(sql.slice(assignmentsStart, bodyEnd), masked.slice(assignmentsStart, bodyEnd))) {
+                const match = column.exec(assignment);
+                if (match) { updateCols.push(normalizeObjectName(match[1])); }
+            }
+        } else if (action[2].toUpperCase() === 'INSERT') {
+            const list = /^\s*\(/.exec(body);
+            if (!list) { continue; }
+            const open = bodyStart + list[0].length - 1;
+            const close = findMatchingParen(masked, open);
+            if (close !== -1 && close < bodyEnd) {
+                insertCols.push(...splitMergeList(sql.slice(open + 1, close), masked.slice(open + 1, close)));
+            }
         }
-        return extractSourceTablesFromSubquery(sql.substring(pos + 1, closePos));
     }
-
-    const directSource = sql.substring(pos).match(new RegExp(`^(${QUALIFIED_IDENTIFIER})`, 'iu'));
-    if (!directSource) {
-        return [];
-    }
-
-    return [normalizeObjectName(directSource[1])];
+    if (updateCols.length > 0) { details.push('SET: ' + [...new Set(updateCols)].join(', ')); }
+    if (insertCols.length > 0) { details.push('INSERT: ' + [...new Set(insertCols)].join(', ')); }
+    return details;
 }
 
 function ensureTableNode(
@@ -224,18 +223,42 @@ export function tryParseCompatibleMergeStatement(sql: string, dialect: SqlDialec
         return null;
     }
 
-    const commentStripped = stripSqlComments(sql);
-    const mergeTargetMatch = commentStripped.match(new RegExp(`\\bMERGE\\s+INTO\\s+(${QUALIFIED_IDENTIFIER})`, 'iu'));
-    if (!mergeTargetMatch) {
-        return null;
-    }
+    if (!/\bMERGE\b/i.test(sql)) { return null; }
+    if (dialect === 'PostgreSQL') { sql = blankPostgresOnly(sql); }
+    const lexing = {
+        hashComments: dialectSupportsHashComments(dialect),
+        backslashEscapes: dialectSupportsBackslashEscapes(dialect),
+        preserveHashTempIdentifiers: dialect === 'TransactSQL',
+        dollarQuotes: dialect === 'PostgreSQL' || dialect === 'Snowflake',
+    };
+    const masked = maskSqlCommentsPreservingPositions(sql, { ...lexing, maskQuotedText: true });
+    const mergeStart = findMergeStart(masked);
+    if (mergeStart === null) { return null; }
 
-    const targetTable = normalizeObjectName(mergeTargetMatch[1]);
-    const sourceTables = extractMergeSourceTables(commentStripped);
-    const whenClauses = extractWhenClauses(commentStripped);
-    const updateCols = extractUpdateColumns(commentStripped);
-    const insertCols = extractInsertColumns(commentStripped);
-    const onCondition = extractMergeOnCondition(commentStripped);
+    const commentStripped = maskSqlCommentsPreservingPositions(sql, lexing);
+    const targetPattern = new RegExp('MERGE\\s+(?:WITH\\s+SCHEMA\\s+EVOLUTION\\s+)?INTO\\s+(' + QUALIFIED_IDENTIFIER + ')', 'iyu');
+    targetPattern.lastIndex = mergeStart;
+    const target = targetPattern.exec(commentStripped);
+    if (!target) { return null; }
+
+    const targetTable = normalizeObjectName(target[1]);
+    const bodyStart = targetPattern.lastIndex;
+    const body = maskNestedExpressions(masked.slice(bodyStart));
+    const using = /\bUSING\b/i.exec(body);
+    const usingEnd = using ? using.index + using[0].length : 0;
+    const sourceStart = bodyStart + usingEnd + (/^\s*/.exec(commentStripped.slice(bodyStart + usingEnd))?.[0].length ?? 0);
+    const sourceTables = using ? readMergeSourceTables(commentStripped, masked, sourceStart) : [];
+    const firstAction = /\bWHEN\s+(?:NOT\s+)?MATCHED\b/i.exec(body.slice(usingEnd));
+    const actionStart = firstAction ? usingEnd + firstAction.index : body.length;
+    const mergeDescriptionParts = readMergeActions(commentStripped, masked, body.slice(actionStart), bodyStart + actionStart);
+    const onKeywords = using ? [...body.slice(usingEnd, actionStart).matchAll(/\bON\b/gi)] : [];
+    const on = onKeywords[onKeywords.length - 1];
+    if (on) {
+        const conditionStart = bodyStart + usingEnd + on.index + on[0].length;
+        const conditionEnd = bodyStart + actionStart;
+        const condition = formatMergeCondition(commentStripped.slice(conditionStart, conditionEnd), masked.slice(conditionStart, conditionEnd));
+        if (condition) { mergeDescriptionParts.push('ON: ' + condition); }
+    }
 
     const result = regexFallbackParse(sql, dialect);
     const { message, suggestion } = buildCompatibilityHint(dialect);
@@ -259,17 +282,6 @@ export function tryParseCompatibleMergeStatement(sql: string, dialect: SqlDialec
 
     const targetNode = ensureTableNode(result.nodes, targetTable, 'write', 'MERGE');
     const mergeLabel = `MERGE INTO ${targetTable}`;
-    const mergeDescriptionParts = [...whenClauses];
-    if (updateCols.length > 0) {
-        mergeDescriptionParts.push(`SET: ${updateCols.join(', ')}`);
-    }
-    if (insertCols.length > 0) {
-        mergeDescriptionParts.push(`INSERT: ${insertCols.join(', ')}`);
-    }
-    if (onCondition) {
-        mergeDescriptionParts.push(`ON: ${onCondition}`);
-    }
-
     let mergeNode = result.nodes.find(node => node.type === 'result' && node.label === mergeLabel);
     if (!mergeNode) {
         mergeNode = {
@@ -291,8 +303,10 @@ export function tryParseCompatibleMergeStatement(sql: string, dialect: SqlDialec
         mergeNode.description = mergeDescriptionParts.join(' | ');
     }
 
-    const edgeIds = new Set(result.edges.map(edge => `${edge.source}:${edge.target}:${edge.clauseType || ''}`));
     const sourceNodes = sourceTables.map(sourceTable => ensureTableNode(result.nodes, sourceTable));
+    const sourceIds = new Set(sourceNodes.map(node => node.id));
+    result.edges = result.edges.filter(edge => edge.clauseType !== 'merge_source' || sourceIds.has(edge.source));
+    const edgeIds = new Set(result.edges.map(edge => [edge.source, edge.target, edge.clauseType || ''].join(':')));
 
     const mergeTargetEdgeKey = `${targetNode.id}:${mergeNode.id}:merge_target`;
     if (!edgeIds.has(mergeTargetEdgeKey)) {

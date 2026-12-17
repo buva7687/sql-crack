@@ -617,6 +617,7 @@ export class VisualizationPanel {
     }
 
     private async _changeViewLocation(location: ViewLocation) {
+        if (!['tab', 'beside'].includes(location)) { return; }
         const config = vscode.workspace.getConfiguration('sqlCrack');
         // Writing to the Workspace target fails in an empty window (no workspace),
         // so fall back to the Global (user) target there. Update failures must not

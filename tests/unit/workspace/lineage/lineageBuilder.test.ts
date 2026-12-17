@@ -16,6 +16,8 @@ jest.mock('fs', () => ({
 import * as fs from 'fs';
 import * as path from 'path';
 import { LineageBuilder } from '../../../../src/workspace/lineage/lineageBuilder';
+import { FlowAnalyzer } from '../../../../src/workspace/lineage/flowAnalyzer';
+import { ImpactAnalyzer } from '../../../../src/workspace/lineage/impactAnalyzer';
 import { getQualifiedKey } from '../../../../src/workspace/identifiers';
 import { logger } from '../../../../src/logger';
 import { SchemaExtractor } from '../../../../src/workspace/extraction/schemaExtractor';
@@ -114,6 +116,66 @@ function makeFileAnalysis(
 // --- Tests ---
 
 describe('LineageBuilder', () => {
+    it.each(['upstream', 'downstream'] as const)('keeps depth-limited %s reachability independent of edge order', direction => {
+        const dependencies = [['A', 'B'], ['B', 'C'], ['A', 'C'], ['C', 'D'], ['D', 'A']];
+        for (const ordered of [dependencies, [...dependencies].reverse()]) {
+            const builder = new LineageBuilder();
+            for (const name of ['A', 'B', 'C', 'D']) {
+                builder.nodes.set(name, { id: name, name, type: 'table', metadata: {} });
+            }
+            for (const [from, to] of ordered) {
+                const [sourceId, targetId] = direction === 'downstream' ? [from, to] : [to, from];
+                (builder as any).addEdge({ id: `${sourceId}->${targetId}`, sourceId, targetId, type: 'direct', metadata: {} });
+            }
+            const traverse = direction === 'downstream' ? builder.getDownstream.bind(builder) : builder.getUpstream.bind(builder);
+            expect(traverse('A', 0)).toEqual([]);
+            expect(traverse('A', 1).map(node => node.id).sort()).toEqual(['B', 'C']);
+            expect(traverse('A', 2).map(node => node.id).sort()).toEqual(['B', 'C', 'D']);
+            expect(traverse('A', -1).map(node => node.id).sort()).toEqual(['B', 'C', 'D']);
+        }
+    });
+
+    it('uses the shortest route when applying a downstream depth limit', () => {
+        const filePath = '/shortcut.sql';
+        const sql = `CREATE TABLE origin (id INT);
+            CREATE VIEW long_route AS SELECT id FROM origin;
+            CREATE VIEW shared AS SELECT id FROM long_route UNION ALL SELECT id FROM origin;
+            CREATE VIEW leaf AS SELECT id FROM shared;`;
+        const definitions = new SchemaExtractor().extractDefinitions(sql, filePath, 'PostgreSQL');
+        const { references, queries } = new ReferenceExtractor().extractReferencesWithStatus(sql, filePath, 'PostgreSQL');
+        const builder = new LineageBuilder({ includeExternal: true, includeColumns: false, dialect: 'PostgreSQL' });
+        const graph = builder.buildFromIndex(makeIndex(definitions, new Map([
+            [filePath, makeFileAnalysis(filePath, definitions, references, queries)],
+        ])));
+
+        expect(graph.getDownstream('table:origin', 2).map(node => node.name).sort())
+            .toEqual(['leaf', 'long_route', 'shared']);
+    });
+
+    it.each([
+        ['', 2],
+        ['INSERT INTO orders (amount) SELECT amount FROM report;', 3],
+    ] as const)('uses extracted column edges for impact and lineage with optional cycle %j', (insert, edgeCount) => {
+        const filePath = '/impact-chain.sql';
+        const sql = `CREATE TABLE orders (amount INT);
+            CREATE VIEW staged AS SELECT amount FROM orders;
+            CREATE VIEW report AS SELECT amount FROM staged;
+            ${insert}`;
+        const dialect = 'PostgreSQL';
+        const definitions = new SchemaExtractor().extractDefinitions(sql, filePath, dialect);
+        const { references, queries } = new ReferenceExtractor().extractReferencesWithStatus(sql, filePath, dialect);
+        const files = new Map([[filePath, makeFileAnalysis(filePath, definitions, references, queries)]]);
+        const builder = new LineageBuilder({ includeExternal: true, includeColumns: true, dialect });
+        const graph = builder.buildFromIndex(makeIndex(definitions, files));
+        const report = new ImpactAnalyzer(graph, new FlowAnalyzer(graph)).analyzeColumnChange('orders', 'amount', 'drop');
+        expect(report.directImpacts.map(impact => impact.node.id)).toEqual(['column:staged.amount']);
+        expect(report.transitiveImpacts.map(impact => impact.node.id)).toEqual(['column:report.amount']);
+
+        const [upstream] = builder.getColumnLineage('view:report', 'amount');
+        expect(upstream.nodes.map(node => node.id)).toEqual(['column:report.amount', 'column:staged.amount', 'column:orders.amount']);
+        expect(upstream.edges).toHaveLength(edgeCount);
+    });
+
     it('keeps repeated CTE names independent across statements on one line', () => {
         const filePath = '/same-line.sql';
         const sql = 'CREATE TABLE a (id INT); CREATE TABLE b (id INT); CREATE VIEW va AS WITH x AS (SELECT id FROM a) SELECT id FROM x; CREATE VIEW vb AS WITH x AS (SELECT id FROM b) SELECT id FROM x;';
@@ -450,7 +512,7 @@ describe('LineageBuilder', () => {
             expect([...builder.nodes.values()].find(node => node.type === 'cte' && node.name === 'recent_orders')!.type).toBe('cte');
         });
 
-        it('logs parser fallback when CTE AST parsing fails and regex extraction is used', async () => {
+        it('recovers malformed CTE declarations without attempting the grammar', async () => {
             const debugSpy = jest.spyOn(logger, 'debug').mockImplementation(() => {});
             (mockedFs.promises.readFile as jest.Mock).mockResolvedValue('WITH broken AS (SELECT FROM) SELECT *');
 
@@ -461,7 +523,8 @@ describe('LineageBuilder', () => {
             const builder = new LineageBuilder();
             await builder.buildFromIndexAsync(index);
 
-            expect(debugSpy).toHaveBeenCalledWith(expect.stringContaining('using regex fallback'));
+            expect([...builder.nodes.values()]).toEqual(expect.arrayContaining([expect.objectContaining({ type: 'cte', name: 'broken' })]));
+            expect(debugSpy).not.toHaveBeenCalled();
             debugSpy.mockRestore();
         });
 
@@ -865,6 +928,16 @@ describe('LineageBuilder', () => {
     });
 
     describe('extractCTEsWithRegex', () => {
+        it('recovers quoted fallback declarations and column lists without mistaking literal WITH text for SQL', async () => {
+            const sql = `WITH "quoted cte"("a)", b) AS (SELECT 'WITH fake AS (SELECT 1)' AS x),
+                [escaped]]name](id) AS (SELECT 1) SELECT * FROM "quoted cte";`;
+            (mockedFs.promises.readFile as jest.Mock).mockResolvedValue(sql);
+            const builder = new LineageBuilder();
+            await builder.buildFromIndexAsync(makeIndex([], new Map([['quoted.sql', makeFileAnalysis('quoted.sql')]])));
+            expect([...builder.nodes.values()].filter(node => node.type === 'cte').map(node => node.name).sort())
+                .toEqual(['escaped]name', 'quoted cte']);
+        });
+
         const cteNamesFor = async (sql: string, dialect?: string): Promise<string[]> => {
             (mockedFs.promises.readFile as jest.Mock).mockResolvedValue(sql);
             const index = makeIndex([], new Map([['dialect.sql', makeFileAnalysis('dialect.sql', [], [])]]));
@@ -886,7 +959,7 @@ describe('LineageBuilder', () => {
             expect(await cteNamesFor(sql)).toEqual(['real_cte']);
         });
 
-        it('parses only WITH statements, one statement at a time', async () => {
+        it('extracts CTE declarations without running the grammar on the host', async () => {
             const { Parser } = jest.requireActual('node-sql-parser');
             const astifySpy = jest.spyOn(Parser.prototype, 'astify');
             const views = Array.from({ length: 50 }, (_, index) =>
@@ -904,12 +977,9 @@ describe('LineageBuilder', () => {
                 const builder = new LineageBuilder();
                 await builder.buildFromIndexAsync(index);
 
-                // Column-list CTEs are only recoverable from the AST.
+                // The bounded declaration scanner also handles explicit column lists.
                 expect([...builder.nodes.values()].find(node => node.type === 'cte' && node.name === 'q')).toEqual(expect.objectContaining({ name: 'q' }));
-                expect(astifySpy).toHaveBeenCalled();
-                for (const [input] of astifySpy.mock.calls) {
-                    expect(String(input)).toMatch(/^\s*WITH q/);
-                }
+                expect(astifySpy).not.toHaveBeenCalled();
             } finally {
                 astifySpy.mockRestore();
             }

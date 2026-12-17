@@ -113,12 +113,18 @@ export class UndoManager<T> {
     }
 
     importState(state: UndoManagerState<T>): void {
-        if (!Array.isArray(state.history) || !Number.isInteger(state.index)) {
+        if (!state || !Array.isArray(state.history) || !Number.isInteger(state.index)) {
             return;
         }
 
-        this.history = [...state.history];
-        this.serializedHistory = this.history.map(snapshot => this.serialize(snapshot));
-        this.index = Math.max(-1, Math.min(state.index, this.history.length - 1));
+        const index = Math.max(-1, Math.min(state.index, state.history.length - 1));
+        // Keep the newest possible window that still contains the active frame.
+        // Trimming only from the front can silently switch an undone snapshot.
+        const start = Math.max(0, Math.min(index, state.history.length - this.maxEntries));
+        const history = state.history.slice(start, start + this.maxEntries);
+        const serializedHistory = history.map(snapshot => this.serialize(snapshot));
+        this.history = history;
+        this.serializedHistory = serializedHistory;
+        this.index = index < 0 ? -1 : index - start;
     }
 }

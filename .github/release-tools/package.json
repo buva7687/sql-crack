@@ -1,0 +1,11 @@
+{
+  "name": "sql-crack-release-tools",
+  "private": true,
+  "dependencies": {
+    "@vscode/vsce": "4.1.1",
+    "ovsx": "1.4.0"
+  },
+  "overrides": {
+    "minimatch@>=7 <11.0.12": "^11.0.12"
+  }
+}

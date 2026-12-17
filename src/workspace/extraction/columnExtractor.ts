@@ -7,6 +7,7 @@ import {
     ColumnUsageContext
 } from './types';
 import { logger } from '../../logger';
+import { isLambdaParameterRef, unwrapIdentifierValue } from '../../shared';
 
 /**
  * Extracts column-level information from SQL queries
@@ -234,16 +235,8 @@ export class ColumnExtractor {
      */
     private extractColumnName(column: any): string {
         if (!column) {return '';}
-
-        if (column.column) {
-            return column.column;
-        }
-
-        if (column.value) {
-            return column.value;
-        }
-
-        return '';
+        // PostgreSQL-family grammars wrap the name: { expr: { type: 'default', value } }.
+        return unwrapIdentifierValue(column.column) ?? unwrapIdentifierValue(column.value) ?? '';
     }
 
     /**
@@ -307,10 +300,12 @@ export class ColumnExtractor {
         }
 
         if (expr.type === 'column_ref') {
-            if (expr.table && expr.column) {
-                return `${expr.table}.${expr.column}`;
+            const column = unwrapIdentifierValue(expr.column) ?? unwrapIdentifierValue(expr.value);
+            const table = unwrapIdentifierValue(expr.table);
+            if (table && column) {
+                return `${table}.${column}`;
             }
-            return expr.column || expr.value || 'column';
+            return column || 'column';
         }
 
         if (expr.type === 'star') {
@@ -358,6 +353,8 @@ export class ColumnExtractor {
         context: ColumnUsageContext
     ): void {
         if (!expr) {return;}
+        // `x` in `transform(items, x -> x.price)` is a lambda parameter, not a column.
+        if (isLambdaParameterRef(expr)) {return;}
 
         if (expr.type === 'column_ref') {
             const columnName = this.extractColumnName(expr);
@@ -450,6 +447,7 @@ export class ColumnExtractor {
                 : [list];
 
         for (const item of items) {
+            if (isLambdaParameterRef(item)) { continue; }
             if (item.type === 'column_ref') {
                 const columnName = this.extractColumnName(item);
                 if (columnName) {

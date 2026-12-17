@@ -8,7 +8,7 @@ import type {
 } from '../../types';
 import { findMatchingParen, maskStringsAndComments } from './preprocessing';
 import { extractMergeOnCondition } from '../mergeCondition';
-import { dialectSupportsBackslashEscapes, dialectSupportsHashComments, quotedStringAllowsBackslashEscapes, stripSqlComments } from '../../../shared';
+import { blankPostgresOnly, dialectSupportsBackslashEscapes, dialectSupportsHashComments, quotedStringAllowsBackslashEscapes, stripSqlComments } from '../../../shared';
 
 interface RoutineDdlInfo {
     action: 'CREATE' | 'ALTER' | 'DROP';
@@ -183,9 +183,11 @@ export function regexFallbackParse(sql: string, dialect: SqlDialect): ParseResul
     const trackTableUsage = (tableName: string): void => {
         tableUsage.set(tableName, (tableUsage.get(tableName) || 0) + 1);
     };
-    const commentStripped = stripSqlComments(sql, {
+    const commentStripped = stripSqlComments(dialect === 'PostgreSQL' ? blankPostgresOnly(sql) : sql, {
         preserveHashTempIdentifiers: dialect === 'TransactSQL',
         hashComments: dialectSupportsHashComments(dialect),
+        backslashEscapes: dialectSupportsBackslashEscapes(dialect),
+        bracketIdentifiers: dialect === 'TransactSQL' || dialect === 'SQLite',
     });
     // Comments are already gone (dialect-aware), so blank only quoted tokens:
     // table patterns must not match keywords inside text such as
@@ -290,7 +292,7 @@ export function regexFallbackParse(sql: string, dialect: SqlDialect): ParseResul
         // FOR UPDATE, ON DUPLICATE KEY UPDATE, and ON UPDATE CASCADE are not
         // table references.
         new RegExp(`(?<!\\b(?:FOR|KEY|ON)\\s+)\\bUPDATE\\s+(?!SET\\b)(${qualifiedIdentifier})`, 'giu'),
-        new RegExp(`\\bMERGE\\s+INTO\\s+(${qualifiedIdentifier})`, 'giu'),
+        new RegExp(`\\bMERGE\\s+(?:WITH\\s+SCHEMA\\s+EVOLUTION\\s+)?INTO\\s+(${qualifiedIdentifier})`, 'giu'),
         new RegExp(`\\bUSING\\s+(${qualifiedIdentifier})`, 'giu'),
     ];
 
@@ -438,7 +440,7 @@ export function regexFallbackParse(sql: string, dialect: SqlDialect): ParseResul
             });
         }
 
-        const mergeTargetMatch = commentStripped.match(new RegExp(`MERGE\\s+INTO\\s+(${qualifiedIdentifier})`, 'iu'));
+        const mergeTargetMatch = commentStripped.match(new RegExp(`MERGE\\s+(?:WITH\\s+SCHEMA\\s+EVOLUTION\\s+)?INTO\\s+(${qualifiedIdentifier})`, 'iu'));
         const mergeSourceMatch = commentStripped.match(new RegExp(`USING\\s+(${qualifiedIdentifier})`, 'iu'));
 
         if (mergeTargetMatch && mergeSourceMatch) {

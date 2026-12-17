@@ -16,14 +16,13 @@ out-cjs/**
 **/*.map
 **/tsconfig.json
 tsconfig*.json
-**/.eslintrc.json
 
 # Build config
 webpack.config.js
 release.config.json
 jest.config.js
 .yarnrc
-.eslintrc.json
+eslint.config.js
 
 # Dependencies (bundled into dist)
 node_modules/**

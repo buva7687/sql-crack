@@ -7,6 +7,74 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.1.0] - 2026-12-17
+
+### Added
+- Databricks SQL dialect, with Spark aliases, in SQL Flow and Workspace extraction. Covers three-part Unity Catalog names, backtick identifiers, Delta tables (`USING DELTA`, table options, complex column types, identity columns), `MERGE` with `UPDATE SET *` / `INSERT *` / `WHEN NOT MATCHED BY SOURCE`, `INSERT OVERWRITE` and `REPLACE WHERE`, time travel (shown on the table node), `LEFT SEMI` / `LEFT ANTI` joins, `LATERAL VIEW`, `GROUP BY ALL`, `SELECT * EXCEPT`, streaming tables, materialized views, pipeline expectations, `read_files` and other table functions, and maintenance commands such as `OPTIMIZE` and `VACUUM`.
+- Automatic detection of Databricks SQL, and a hint to switch to Databricks when its syntax appears under another dialect.
+
+### Fixed
+- Update DOMPurify, Terser and minimatch to address dependency advisories. Upgrade ESLint to remove the affected legacy glob dependency.
+- Include scalar subqueries in T-SQL variable initializers in SQL Flow and Workspace dependencies. Parse static procedure bodies around transaction commands without losing read/write roles or source locations; unsupported IF/WHILE control flow now reports partial analysis.
+- Keep large SQL Flow graphs responsive with a faster layered layout above 1,000 nodes or 1,000 edges, preserving layout direction, node spacing and cycles and keeping each table next to the join that uses it.
+- Reduce Workspace worker transfers and cached indexes by omitting unused query input/output summaries while retaining column lineage. Reuse column-flow adjacency maps until the graph is rebuilt.
+- Remove complete file URIs before embedded workspace paths in portable exports, including Windows UNC paths.
+- Keep all SQL grammar parsing out of the Workspace lineage fallback on the extension host. Recover CTE declaration names without an unbounded grammar call.
+- Preserve PostgreSQL quoting and array syntax when stripping comments, while applying MySQL and SQL Server quote rules only in their dialects.
+- Parse SQL Server `CREATE VIEW` and `CREATE OR ALTER VIEW` in SQL Flow and Workspace, including column lists, `SCHEMABINDING` and CTEs. Views without `*`, expressions or aliases were dropped from Workspace without a warning. Triggers, `WITH ... INSERT ... VALUES` and `WITH ... INSERT ... OUTPUT` that the SQL Server grammar cannot read are now reported as partial.
+- Link each `WITH ... INSERT` target in a SQL Server procedure body to its own sources. A later INSERT could be shown as fed by an earlier query.
+- Preserve data statements after T-SQL session commands without semicolons or line breaks, parse T-SQL WITH ... INSERT, and visualize queries wrapped in EXPLAIN.
+- Correct BigQuery DELETE targets and UPDATE FROM sources (including trailing semicolons and EXPLAIN-wrapped queries), PostgreSQL ONLY relations, scalar subquery sources in DML (including INSERT/REPLACE ... SET, ON DUPLICATE KEY UPDATE, and PostgreSQL/SQLite ON CONFLICT ... DO UPDATE SET/WHERE) and CASE, T-SQL procedures starting directly with DDL statements, Workspace REPLACE INTO, and additional ALTER VIEW, ARRAY and CREATE TABLE LIKE dependencies.
+- Restore performance hints for function-wrapped WHERE columns and IN, EXISTS and NOT IN subqueries using the parser's current AST shapes.
+- Avoid quadratic scans in Databricks compatibility rewrites, dialect detection, infix operator checks and PostgreSQL dollar-quote detection.
+- Disable and remove saved Workspace indexes when the cache TTL is zero, reject invalid view-location messages, and use project-relative paths in Workspace JSON, Markdown, Mermaid, DOT and SVG exports.
+- Update the development-only cross-spawn dependency to address its Windows command-injection advisory.
+- SQL Flow: Keep MERGE keywords inside literals and CTEs from changing the statement, source, or action shown in the graph.
+- Workspace Impact: Return to a fresh form and follow direct and transitive column dependencies.
+- Preserve quoted MERGE source identities and navigate to the correct USING relation when CTEs read same-named tables.
+- Workspace: read MERGE sources with the full parser, including quoted names, leading CTEs and subqueries in USING and WHEN. MERGE statements handled by this path no longer produce fallback warnings. A column named `merge` no longer creates a false write.
+- Preserve identifiers named `variant` and comparison expressions when rewriting Databricks complex types.
+- Keep Databricks semi/anti joins and time-travel details attached to the correct query and relation, including embedded INSERT queries. Exclude right-side semi/anti columns and `SELECT * EXCEPT` columns from wildcard lineage.
+- Parse Databricks `DELETE` statements in SQL Flow. They fell back to a partial graph.
+- Trace backtick column names in Databricks without treating a same-spelled string literal as a column. Preserve escaped quotes in column names.
+- Connect tables read by Databricks `CACHE [LAZY] TABLE t [AS] SELECT ...` to the cached table in Workspace Dependencies and Lineage. Navigate to the original CACHE statement. A plain `CACHE TABLE t` remains a session command.
+- Keep lambda parameters out of column lineage, Workspace transformations and indexing hints. Preserve real inputs inside lambda bodies, including Trino lambda expressions.
+- Keep Databricks semi and anti join types when a `REPLACE WHERE` predicate contains a subquery. They were shown as inner joins.
+- Parse Databricks `CREATE GLOBAL TEMPORARY VIEW`, and define global temporary views and tables in Workspace. `CREATE GLOBAL TEMPORARY TABLE` definitions in other dialects now navigate to their own line.
+- Show the target table of Databricks pipeline `APPLY CHANGES INTO target FROM source` as written, and its source as read, in SQL Flow and Workspace.
+- Parse Databricks columns named `regexp` or `rlike`. Only the `RLIKE` and `REGEXP` operators are rewritten.
+- Keep Databricks rewrite time linear on files with many unclosed parentheses.
+- Auto-detect Databricks for SQL whose only dialect signals are shared Hive and Databricks syntax, such as `LATERAL VIEW` with a `LEFT SEMI JOIN`. The Hive grammar cannot parse these.
+- Ignore INSERT text inside CTE string literals when naming query tabs.
+- Apply a qualified star exclusion such as `* EXCLUDE (a.id)` only to relation `a` in wildcard lineage. Snowflake previously dropped that column from every joined relation.
+- Apply qualified star exclusions per relation in dead-column hints. `* EXCLUDE (a.id)` no longer marks `id` dead in other joined CTEs, and no longer treats `a` as an excluded column or the excluded `a.id` as a use.
+- Show the full `catalog.schema.table` name for three-part `CREATE TABLE` and `CREATE VIEW` targets. They were labelled `catalog.table`.
+- Stop describing semi and anti joins as outer joins in SQL Flow.
+- Show `WITH ... INSERT OVERWRITE` as an overwrite of its target in Databricks and Hive. Hive previously fell back to a partial result. A query that has to be approximated no longer lists its CTE names as source tables.
+- Read the target of `MERGE WITH SCHEMA EVOLUTION INTO`, and show the columns that a `LATERAL VIEW` generates on its table-function node.
+- Label query tabs for streaming tables, materialized views, `INSERT OVERWRITE` and `WITH ... INSERT` by their target table.
+- Preserve symbolic Databricks CREATE targets in Workspace and show typed timestamp literals and version parameters in time-travel details.
+- Keep quoted relation names distinct in qualified Snowflake star exclusions. Excluded columns remain eligible for dead-column hints when a later CTE contains a WHERE or JOIN.
+- Rebuild Workspace indexes on upgrade so unchanged SQL files pick up the revised analysis.
+- Treat `->` as a lambda only in dialects that have lambdas. A PostgreSQL, MySQL, SQLite or Redshift JSON `->` inside `EXISTS (...)` no longer removes its column from indexing hints.
+- Workspace: parse Databricks and Snowflake `DELETE` statements without a fallback warning, and list the columns their subqueries read.
+- Workspace: show subquery column names instead of `[object Object]` in PostgreSQL, Redshift, Oracle, Trino and BigQuery.
+- Workspace: record Databricks `COPY INTO` as a write to its target. `FILEFORMAT` was listed as a source table.
+- Keep columns generated by Databricks `LATERAL VIEW` out of the base table's Workspace column list and out of indexing hints.
+- Preserve SQL after escaped quotes and comment-like text inside quoted identifiers. Keep PostgreSQL array expressions and SQL Server bracket identifiers distinct in the partial parser.
+- Skip oversized Workspace files even if they grow after the initial size check or exceed the limit when read through the editor's decoding fallback.
+- Include dependencies reached through shorter routes when applying Workspace lineage depth limits. Preserve converging, parallel and cycle-closing edges in flow results and lineage export counts.
+- Recover from idle Workspace parser failures and exits, reject malformed parser responses, and cancel pending analysis immediately when the client is disposed.
+- Calculate SQL Flow metrics on deep and wide graphs without exceeding JavaScript call-stack or function-argument limits.
+- Apply the undo-history limit when restoring SQL Flow layouts, preserve the selected snapshot when trimming, and retain existing history if restoration fails during serialization.
+
+### Changed
+- Exercise export-preview races, failure escaping, focus restoration, Workspace export controls and real PNG rasterization in the extension-host browser smoke test.
+- Bound Workspace lineage traversal caching by both result count and retained graph items. Large results remain complete without being retained in the cache.
+- Avoid repeated full edge scans when locating impacted objects, and use linear node-membership lookups in column-lineage fallbacks.
+- Wait for the complete Tests workflow to pass before building a release, and check parser scaling by work done instead of elapsed time so slow CI runners no longer fail correct code.
+- Remove unused SQL Flow and Workspace code, including Workspace message handlers the panel never used, and share the HTML-escaping, executable-SQL and table-key helpers that were copied between modules. Behaviour is unchanged.
+
 ## [1.0.2] - 2026-11-24
 
 ### Fixed
@@ -1772,7 +1840,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ---
 
-[Unreleased]: https://github.com/buva7687/sql-crack/compare/v1.0.1...HEAD
+[Unreleased]: https://github.com/buva7687/sql-crack/compare/v1.1.0...HEAD
+[1.1.0]: https://github.com/buva7687/sql-crack/compare/v1.0.2...v1.1.0
+[1.0.2]: https://github.com/buva7687/sql-crack/compare/v1.0.1...v1.0.2
 [1.0.1]: https://github.com/buva7687/sql-crack/compare/v1.0.0...v1.0.1
 [1.0.0]: https://github.com/buva7687/sql-crack/compare/v0.9.4...v1.0.0
 [0.9.4]: https://github.com/buva7687/sql-crack/compare/v0.9.3...v0.9.4

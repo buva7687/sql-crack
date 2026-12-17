@@ -127,6 +127,56 @@ describe('UndoManager', () => {
     });
 
     describe('state import/export', () => {
+        it('enforces the history limit before serializing restored entries', () => {
+            const serialize = jest.fn((snapshot: Snapshot) => JSON.stringify(snapshot));
+            const manager = new UndoManager<Snapshot>({ maxEntries: 3, serialize });
+            manager.importState({ history: Array.from({ length: 10 }, (_, index) => snap(index)), index: 9 });
+
+            expect(manager.size()).toBe(3);
+            expect(serialize).toHaveBeenCalledTimes(3);
+            expect(manager.getCurrent()).toEqual(snap(9));
+            expect(manager.undo()).toEqual(snap(8));
+            expect(manager.undo()).toEqual(snap(7));
+            expect(manager.undo()).toBeNull();
+        });
+
+        it.each([0, 2, 8])('keeps the selected frame and contiguous redo history when trimming at index %s', index => {
+            const manager = new UndoManager<Snapshot>({ maxEntries: 3 });
+            manager.importState({ history: Array.from({ length: 10 }, (_, step) => snap(step)), index });
+
+            expect(manager.size()).toBe(3);
+            expect(manager.getCurrent()).toEqual(snap(index));
+            expect(manager.redo()).toEqual(snap(index + 1));
+            expect(manager.undo()).toEqual(snap(index));
+            manager.record(snap(20));
+            expect(manager.canRedo()).toBe(false);
+            expect(manager.getCurrent()).toEqual(snap(20));
+        });
+
+        it('handles an unselected or empty imported history within the limit', () => {
+            const manager = new UndoManager<Snapshot>({ maxEntries: 3 });
+            manager.importState({ history: Array.from({ length: 10 }, (_, index) => snap(index)), index: -1 });
+            expect(manager.size()).toBe(3);
+            expect(manager.getCurrent()).toBeNull();
+            expect(manager.canRedo()).toBe(false);
+            manager.importState({ history: [], index: -1 });
+            expect(manager.exportState()).toEqual({ history: [], index: -1 });
+        });
+
+        it('leaves existing history intact if imported snapshot serialization fails', () => {
+            const manager = new UndoManager<Snapshot>({ serialize: snapshot => {
+                if (snapshot.step === 9) { throw new Error('invalid snapshot'); }
+                return JSON.stringify(snapshot);
+            } });
+            manager.initialize(snap(0));
+            manager.record(snap(1));
+
+            expect(() => manager.importState({ history: [snap(8), snap(9)], index: 1 })).toThrow('invalid snapshot');
+            expect(manager.getCurrent()).toEqual(snap(1));
+            expect(manager.undo()).toEqual(snap(0));
+            expect(manager.redo()).toEqual(snap(1));
+        });
+
         it('round-trips history and cursor position via exportState/importState', () => {
             const sourceManager = new UndoManager<Snapshot>();
             sourceManager.initialize(snap(0));

@@ -14,7 +14,7 @@ describe('settings docs audit', () => {
         expect(properties['sqlCrack.nodeAccentPosition']?.description).toContain('Visual-only');
         expect(properties['sqlCrack.showMinimap']?.description).toContain('multi-node graphs');
         expect(properties['sqlCrack.additionalFileExtensions']?.markdownDescription).toContain('With or without the leading dot is accepted and normalized');
-        expect(properties['sqlCrack.advanced.cacheTTLHours']?.description).toContain('skip cached restore and force a rebuild');
+        expect(properties['sqlCrack.advanced.cacheTTLHours']?.description).toContain('disable local index caching, remove the saved index');
     });
 
     it('documents the shipped advanced settings surface in the README', () => {
@@ -23,6 +23,6 @@ describe('settings docs audit', () => {
         expect(readme).toContain('| `sqlCrack.advanced.workspaceUxInstrumentation` | `false` |');
         expect(readme).toContain('Layout only; it does not change SQL execution semantics or lineage direction.');
         expect(readme).toContain('With or without the leading dot is accepted and normalized.');
-        expect(readme).toContain('skips cached restore and forces a rebuild when opening Workspace Dependencies');
+        expect(readme).toContain('disables index caching, removes the saved index, and forces a rebuild when opening Workspace Dependencies');
     });
 });

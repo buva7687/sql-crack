@@ -50,6 +50,43 @@ function makeAnalyzer(
 // --- Tests ---
 
 describe('ImpactAnalyzer', () => {
+    it('keeps node metadata precedence and the first incident edge when resolving locations', () => {
+        const nodes = [
+            makeNode('table:root', 'table', 'root'),
+            makeNode('view:edge_only', 'view', 'edge_only'),
+            makeNode('view:defined', 'view', 'defined', { metadata: { filePath: 'definition.sql', lineNumber: 7 } }),
+        ];
+        const edges = [
+            makeEdge('table:root', 'view:edge_only'),
+            makeEdge('table:root', 'view:edge_only', 'direct', { filePath: 'first.sql', lineNumber: 3 }),
+            makeEdge('view:edge_only', 'view:defined', 'direct', { filePath: 'later.sql', lineNumber: 4 }),
+        ];
+        const { analyzer } = makeAnalyzer(nodes, edges);
+        const report = analyzer.analyzeTableChange('root');
+
+        expect(report.directImpacts[0]).toMatchObject({ filePath: 'first.sql', lineNumber: 3 });
+        expect(report.transitiveImpacts[0]).toMatchObject({ filePath: 'definition.sql', lineNumber: 7 });
+    });
+
+    it('resolves edge-only locations in linear work across a large impact report', () => {
+        const count = 300;
+        const nodes = Array.from({ length: count }, (_, index) => makeNode(`table:n${index}`, 'table', `n${index}`));
+        let endpointReads = 0;
+        const edges = nodes.slice(1).map((node, index) => {
+            const edge = makeEdge(nodes[index].id, node.id, 'direct', { filePath: `${index}.sql`, lineNumber: index + 1 });
+            const sourceId = edge.sourceId;
+            Object.defineProperty(edge, 'sourceId', { get: () => { endpointReads++; return sourceId; } });
+            return edge;
+        });
+        const { analyzer } = makeAnalyzer(nodes, edges);
+
+        const report = analyzer.analyzeTableChange('n0');
+        expect(report.summary.totalAffected).toBe(count - 1);
+        expect(report.transitiveImpacts.at(-1)).toMatchObject({ filePath: '298.sql', lineNumber: 299 });
+        // Count actual edge accesses, independent of hardware or wall-clock noise.
+        expect(endpointReads).toBeLessThan(count * 10);
+    });
+
     describe('analyzeTableChange', () => {
         it('returns not-found report for unknown table', () => {
             const { analyzer } = makeAnalyzer([], []);

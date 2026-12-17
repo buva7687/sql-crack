@@ -1,12 +1,12 @@
 import { Worker } from 'worker_threads';
 import * as path from 'path';
-import type { SqlDialect, SchemaDefinition, TableReference, QueryAnalysis } from './extraction/types';
+import type { SqlDialect, SchemaDefinition, TableReference, IndexedQueryAnalysis } from './extraction/types';
 import type { CancellationToken } from './types';
 
 export interface WorkspaceAnalysisResult {
     definitions: SchemaDefinition[];
     references: TableReference[];
-    queries: QueryAnalysis[];
+    queries: IndexedQueryAnalysis[];
     warnings: string[];
 }
 export class WorkspaceAnalysisError extends Error {}
@@ -14,8 +14,9 @@ export class WorkspaceAnalysisError extends Error {}
 /** Bounded parser workers keep CPU-heavy SQL analysis off the extension host. */
 export class WorkspaceAnalysisClient {
     private idle: Worker[] = [];
-    private active = new Set<Worker>();
+    private active = new Map<Worker, () => void>();
     private idleTimers = new Map<Worker, ReturnType<typeof setTimeout>>();
+    private retired = new WeakSet<Worker>();
     private disposed = false;
     constructor(
         private readonly createWorker = () => new Worker(path.join(__dirname, 'workspace.worker.js'), {resourceLimits: {maxOldGenerationSizeMb: 256}}),
@@ -28,12 +29,26 @@ export class WorkspaceAnalysisClient {
         }
         return new Promise((resolve, reject) => {
             let worker: Worker;
-            try {worker = this.idle.pop() || this.createWorker();}
+            try {
+                const idleWorker = this.idle.pop();
+                if (idleWorker) { worker = idleWorker; }
+                else {
+                    worker = this.createWorker();
+                    // Keep lifecycle listeners while idle and during termination:
+                    // an EventEmitter error without a listener escapes the client.
+                    worker.on('error', () => {
+                        if (!this.active.has(worker)) { this.retireWorker(worker); }
+                    });
+                    worker.on('exit', () => {
+                        this.removeIdleWorker(worker);
+                        this.retired.add(worker);
+                    });
+                }
+            }
             catch (error) {reject(new WorkspaceAnalysisError(error instanceof Error ? error.message : String(error))); return;}
             clearTimeout(this.idleTimers.get(worker));
             this.idleTimers.delete(worker);
             worker.ref();
-            this.active.add(worker);
             let settled = false;
             const finish = (error?: Error, result?: WorkspaceAnalysisResult) => {
                 if (settled) {return;}
@@ -45,26 +60,34 @@ export class WorkspaceAnalysisClient {
                 worker.removeListener('error', onError);
                 worker.removeListener('exit', onExit);
                 if (error) {
-                    void worker.terminate();
+                    this.retireWorker(worker);
                     reject(error);
                 } else {
                     worker.unref();
                     if (this.idle.length < 4) {
                         this.idle.push(worker);
                         const retirement = setTimeout(() => {
-                            this.idle = this.idle.filter(candidate => candidate !== worker);
-                            this.idleTimers.delete(worker);
-                            void worker.terminate();
+                            this.retireWorker(worker);
                         }, 30_000);
                         retirement.unref();
                         this.idleTimers.set(worker, retirement);
                     }
-                    else {void worker.terminate();}
+                    else {this.retireWorker(worker);}
                     resolve(result!);
                 }
             };
-            const onMessage = (message: { result?: WorkspaceAnalysisResult; error?: string }) => {
-                finish(message.error ? new WorkspaceAnalysisError(message.error) : undefined, message.result);
+            const onMessage = (message: { result?: WorkspaceAnalysisResult; error?: string } | null) => {
+                if (typeof message?.error === 'string') {
+                    finish(new WorkspaceAnalysisError(message.error));
+                    return;
+                }
+                const result = message?.result;
+                if (!result || !Array.isArray(result.definitions) || !Array.isArray(result.references)
+                    || !Array.isArray(result.queries) || !Array.isArray(result.warnings)) {
+                    finish(new WorkspaceAnalysisError('Invalid workspace parser response'));
+                    return;
+                }
+                finish(undefined, result);
             };
             const onError = (error: Error) => finish(new WorkspaceAnalysisError(error.message));
             const onExit = (code: number) => finish(new WorkspaceAnalysisError(`Workspace parser exited (${code})`));
@@ -72,6 +95,7 @@ export class WorkspaceAnalysisClient {
             const cancellation = setInterval(() => {
                 if (token?.isCancellationRequested) {finish(new WorkspaceAnalysisError('Workspace analysis cancelled'));}
             }, 50);
+            this.active.set(worker, () => finish(new WorkspaceAnalysisError('Workspace analysis cancelled')));
             worker.once('message', onMessage);
             worker.once('error', onError);
             worker.once('exit', onExit);
@@ -80,10 +104,23 @@ export class WorkspaceAnalysisClient {
         });
     }
 
+    private removeIdleWorker(worker: Worker): void {
+        clearTimeout(this.idleTimers.get(worker));
+        this.idleTimers.delete(worker);
+        this.idle = this.idle.filter(candidate => candidate !== worker);
+    }
+
+    private retireWorker(worker: Worker): void {
+        this.removeIdleWorker(worker);
+        if (!this.retired.has(worker)) {
+            this.retired.add(worker);
+            void worker.terminate();
+        }
+    }
+
     dispose(): void {
         this.disposed = true;
-        for (const timer of this.idleTimers.values()) {clearTimeout(timer);}
-        this.idleTimers.clear();
-        for (const worker of [...this.active, ...this.idle.splice(0)]) {void worker.terminate();}
+        for (const cancel of [...this.active.values()]) { cancel(); }
+        for (const worker of [...this.idle]) { this.retireWorker(worker); }
     }
 }

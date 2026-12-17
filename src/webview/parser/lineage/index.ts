@@ -1,9 +1,6 @@
 // Re-export lineage modules
-export { extractColumnLineage, extractSourcesFromExpr } from './columnLineage';
+export { extractColumnLineage } from './columnLineage';
 export {
-    generateColumnFlows,
-    buildColumnLineagePath,
-    findSourceColumn,
-    getTransformationType
+    generateColumnFlows
 } from './columnFlows';
 export { calculateColumnPositions } from './positions';

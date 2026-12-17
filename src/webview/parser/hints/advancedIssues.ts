@@ -1,8 +1,8 @@
 import type { FlowEdge, FlowNode, SqlDialect } from '../../types';
 import type { ParserContext } from '../context';
-import { dialectSupportsBackslashEscapes, dialectSupportsHashComments, escapeRegex, getSqlIdentifierKey, getSqlRelationIdentifiers, maskSqlCommentsPreservingPositions, stripSqlComments, tokenizeSqlIdentifiers } from '../../../shared';
+import { dialectSupportsBackslashEscapes, dialectSupportsHashComments, escapeRegex, getSqlIdentifierKey, getSqlRelationIdentifiers, maskSqlCommentsPreservingPositions, tokenizeSqlIdentifiers } from '../../../shared';
 import type { SqlIdentifier } from '../../../shared';
-import { maskStringsAndComments } from '../dialects/preprocessing';
+import { maskStringsAndComments, stripSqlComments } from '../dialects/preprocessing';
 
 /** Extract the bare CTE name from a label like "WITH foo" or "WITH RECURSIVE foo" */
 function extractCteName(label: string): string {
@@ -104,11 +104,15 @@ interface StarCoverage {
     unrestricted: boolean;
     excludedKeySets: Set<string>[];
     cleanedSelectClause: string;
+    /** `EXCEPT (...)` / `EXCLUDE (...)` ranges, relative to the select clause. */
+    modifierRanges: Array<[number, number]>;
 }
 
 interface PreparedSqlUsage {
     hasUnrestrictedStar: boolean;
     starExcludedKeySets: Set<string>[];
+    /** The analyzed SQL with star exclusion lists blanked, so excluded `q.col` entries are not read as uses. */
+    sqlWithoutStarModifiers: string;
     clauses: IndexedClauseText[];
     qualifiers?: SqlIdentifier[];
     qualifierValuesLower?: string[];
@@ -166,7 +170,7 @@ function analyzeSelectClauseStar(
     dialect: SqlDialect
 ): StarCoverage {
     if (!selectClause.includes('*')) {
-        return { unrestricted: false, excludedKeySets: [], cleanedSelectClause: selectClause };
+        return { unrestricted: false, excludedKeySets: [], cleanedSelectClause: selectClause, modifierRanges: [] };
     }
 
     const tokens = tokenizeSqlIdentifiers(selectClause, dialect);
@@ -193,29 +197,56 @@ function analyzeSelectClauseStar(
         const next = tokens[index + 1];
         const modifier = next && !next.quoted ? next.value.toUpperCase() : '';
         if (modifier === 'EXCEPT' || modifier === 'EXCLUDE') {
-            const excluded = new Set<string>();
+            // Each entry is `[qualifier.]column`. A qualified entry only removes
+            // the column from the relation it names.
+            const entries: SqlIdentifier[][] = [];
             let cursor = index + 2;
             const afterModifier = tokens[cursor];
             let endOffset = next.offset + next.value.length;
+            const isDot = (token: SqlIdentifier | undefined) => Boolean(token && !token.quoted && token.value === '.');
             if (afterModifier && !afterModifier.quoted && afterModifier.value === '(') {
                 cursor++;
+                let entry: SqlIdentifier[] = [];
                 while (cursor < tokens.length && (tokens[cursor].quoted || tokens[cursor].value !== ')')) {
-                    const entry = tokens[cursor];
-                    if (entry.quoted || entry.value !== ',') {
-                        excluded.add(getSqlIdentifierKey(entry, dialect));
+                    const part = tokens[cursor];
+                    if (!part.quoted && part.value === ',') {
+                        entries.push(entry);
+                        entry = [];
+                    } else if (!isDot(part)) {
+                        entry.push(part);
                     }
                     cursor++;
                 }
+                entries.push(entry);
                 if (cursor < tokens.length) {
                     endOffset = tokens[cursor].offset + tokens[cursor].value.length;
                 }
             } else if (afterModifier) {
-                excluded.add(getSqlIdentifierKey(afterModifier, dialect));
+                const entry = [afterModifier];
                 endOffset = afterModifier.offset + afterModifier.value.length;
+                while (isDot(tokens[cursor + 1]) && tokens[cursor + 2]) {
+                    cursor += 2;
+                    entry.push(tokens[cursor]);
+                    endOffset = tokens[cursor].offset + tokens[cursor].value.length;
+                }
+                entries.push(entry);
             }
             stripRanges.push([next.offset, endOffset]);
-            if (matchesTarget && excluded.size > 0) {
-                excludedKeySets.push(excluded);
+            if (matchesTarget) {
+                const excluded = new Set<string>();
+                for (const entry of entries) {
+                    const column = entry[entry.length - 1];
+                    if (!column) { continue; }
+                    const qualifier = entry[entry.length - 2];
+                    if (qualifier && !qualifierKeys?.includes(getSqlIdentifierKey(qualifier, dialect))) { continue; }
+                    excluded.add(getSqlIdentifierKey(column, dialect));
+                }
+                // Nothing excluded from this relation: the star reads all of it.
+                if (excluded.size > 0) {
+                    excludedKeySets.push(excluded);
+                } else if (entries.length > 0) {
+                    unrestricted = true;
+                }
             }
         } else if (matchesTarget && (!next || (!next.quoted && next.value === ','))) {
             unrestricted = true;
@@ -233,7 +264,7 @@ function analyzeSelectClauseStar(
         cleanedSelectClause = out + selectClause.slice(pos);
     }
 
-    return { unrestricted, excludedKeySets, cleanedSelectClause };
+    return { unrestricted, excludedKeySets, cleanedSelectClause, modifierRanges: stripRanges };
 }
 
 function prepareSqlUsage(
@@ -247,26 +278,41 @@ function prepareSqlUsage(
     const clauses: IndexedClauseText[] = [];
     const starExcludedKeySets: Set<string>[] = [];
     let hasUnrestrictedStar = false;
+    let sqlWithoutStarModifiers = sql;
 
     if (!sql) {
-        return { hasUnrestrictedStar, starExcludedKeySets, clauses, qualifiers, qualifierValuesLower, dialect };
+        return { hasUnrestrictedStar, starExcludedKeySets, sqlWithoutStarModifiers, clauses, qualifiers, qualifierValuesLower, dialect };
     }
 
     if (options.includeSelectClause) {
+        const modifierRanges: Array<[number, number]> = [];
         for (const select of sql.matchAll(/\bselect\b\s+(.+?)\s+\bfrom\b/gi)) {
             const star = analyzeSelectClauseStar(select[1], qualifiers, dialect);
             if (star.unrestricted) {
                 hasUnrestrictedStar = true;
-                return { hasUnrestrictedStar, starExcludedKeySets, clauses, qualifiers, qualifierValuesLower, dialect };
+                return { hasUnrestrictedStar, starExcludedKeySets, sqlWithoutStarModifiers, clauses, qualifiers, qualifierValuesLower, dialect };
             }
             if (star.excludedKeySets.length > 0) {
                 starExcludedKeySets.push(...star.excludedKeySets);
             }
+            const clauseStart = select.index! + /^select\s+/i.exec(select[0])![0].length;
+            for (const [start, end] of star.modifierRanges) {
+                modifierRanges.push([clauseStart + start, clauseStart + end]);
+            }
             clauses.push(indexClauseText(star.cleanedSelectClause, hasQualifiers));
+        }
+        if (modifierRanges.length > 0) {
+            let out = '';
+            let pos = 0;
+            for (const [start, end] of modifierRanges) {
+                out += sql.slice(pos, start) + ' '.repeat(end - start);
+                pos = end;
+            }
+            sqlWithoutStarModifiers = out + sql.slice(pos);
         }
     }
 
-    const sqlLower = sql.toLowerCase();
+    const sqlLower = sqlWithoutStarModifiers.toLowerCase();
 
     const whereMatch = sqlLower.match(/\bwhere\b\s+(.+?)(?:\s+(?:order|group|having|limit)\s+by|\s+limit|\s*;|\s*$)/i);
     if (whereMatch) {
@@ -296,7 +342,7 @@ function prepareSqlUsage(
         clauses.push(indexClauseText(joinMatch[1], hasQualifiers));
     }
 
-    return { hasUnrestrictedStar, starExcludedKeySets, clauses, qualifiers, qualifierValuesLower, dialect };
+    return { hasUnrestrictedStar, starExcludedKeySets, sqlWithoutStarModifiers, clauses, qualifiers, qualifierValuesLower, dialect };
 }
 
 function extractOutputColumnIdentifiers(selectClause: string, dialect: SqlDialect): Array<SqlIdentifier | undefined> {
@@ -733,8 +779,10 @@ export function detectAdvancedIssues(context: ParserContext, nodes: FlowNode[], 
         });
         if (preparedDownstream.hasUnrestrictedStar) { return; }
         const preparedBody = prepareSqlUsage(normalizedSql);
+        // Excluded `q.col` entries inside `* EXCEPT (...)` are not uses.
+        const downstreamUsageSql = preparedDownstream.sqlWithoutStarModifiers;
         const downstreamQualifiedPairs = new Set<string>();
-        for (const match of downstreamSql.toLowerCase().matchAll(QUALIFIED_PAIR_RE)) {
+        for (const match of downstreamUsageSql.toLowerCase().matchAll(QUALIFIED_PAIR_RE)) {
             downstreamQualifiedPairs.add(`${match[1]}.${match[2]}`);
         }
 
@@ -829,7 +877,7 @@ export function detectAdvancedIssues(context: ParserContext, nodes: FlowNode[], 
                     if (SIMPLE_IDENTIFIER_RE.test(qualifier.value) && SIMPLE_IDENTIFIER_RE.test(name)) {
                         return downstreamQualifiedPairs.has(`${qualifier.value.toLowerCase()}.${name.toLowerCase()}`);
                     }
-                    return new RegExp(`\\b${escapeRegex(qualifier.value)}\\s*\\.\\s*${escapeRegex(name)}\\b`, 'i').test(downstreamSql);
+                    return new RegExp(`\\b${escapeRegex(qualifier.value)}\\s*\\.\\s*${escapeRegex(name)}\\b`, 'i').test(downstreamUsageSql);
                 }));
             }
 

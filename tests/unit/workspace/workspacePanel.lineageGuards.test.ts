@@ -38,7 +38,6 @@ describe('WorkspacePanel lineage guards and config defaults', () => {
         const context: any = {
             _dialect: 'PostgreSQL',
             _lineageGraph: null,
-            _lineageBuilder: null,
             _lineageBuildPromise: null,
             _lineageBuildVersion: 0,
             _indexManager: { getIndex: jest.fn(() => ({ files: [] })) },
@@ -82,7 +81,6 @@ describe('WorkspacePanel lineage guards and config defaults', () => {
 
         const context: any = {
             _lineageGraph: null,
-            _lineageBuilder: null,
             _flowAnalyzer: null,
             _impactAnalyzer: null,
             _columnLineageTracker: null,
@@ -124,7 +122,6 @@ describe('WorkspacePanel lineage guards and config defaults', () => {
         const context: any = {
             _isDisposed: false,
             _lineageGraph: null,
-            _lineageBuilder: null,
             _flowAnalyzer: null,
             _impactAnalyzer: null,
             _columnLineageTracker: null,
@@ -144,7 +141,6 @@ describe('WorkspacePanel lineage guards and config defaults', () => {
         await buildPromise;
 
         expect(context._lineageGraph).toBeNull();
-        expect(context._lineageBuilder).toBeNull();
         expect(context._flowAnalyzer).toBeNull();
         expect(context._impactAnalyzer).toBeNull();
         expect(context._columnLineageTracker).toBeNull();
@@ -167,7 +163,6 @@ describe('WorkspacePanel lineage guards and config defaults', () => {
 
         const context: any = {
             _lineageGraph: null,
-            _lineageBuilder: null,
             _flowAnalyzer: null,
             _impactAnalyzer: null,
             _columnLineageTracker: null,
@@ -198,7 +193,6 @@ describe('WorkspacePanel lineage guards and config defaults', () => {
         const warnSpy = jest.spyOn(logger, 'warn').mockImplementation(() => {});
         const context: any = {
             _lineageGraph: null,
-            _lineageBuilder: null,
             _flowAnalyzer: null,
             _impactAnalyzer: null,
             _columnLineageTracker: null,
@@ -290,7 +284,6 @@ describe('WorkspacePanel lineage guards and config defaults', () => {
         const context: any = {
             _lineageBuildVersion: 4,
             _lineageGraph: { nodes: new Map() },
-            _lineageBuilder: {},
             _flowAnalyzer: {},
             _impactAnalyzer: {},
             _columnLineageTracker: {},
@@ -307,7 +300,6 @@ describe('WorkspacePanel lineage guards and config defaults', () => {
 
         expect(context._lineageBuildVersion).toBe(5);
         expect(context._lineageGraph).toBeNull();
-        expect(context._lineageBuilder).toBeNull();
         expect(context._flowAnalyzer).toBeNull();
         expect(context._impactAnalyzer).toBeNull();
         expect(context._columnLineageTracker).toBeNull();

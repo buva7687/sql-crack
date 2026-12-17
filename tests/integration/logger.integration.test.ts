@@ -147,6 +147,23 @@ describe('Logger', () => {
             const call = mockOutputChannel.appendLine.mock.calls[0][0];
             expect(call).toContain('[DEBUG]');
         });
+
+        it('re-reads the debug setting only when sqlCrack.advanced.debugLogging changes', () => {
+            vscodeMock.__setMockConfig('sqlCrack.advanced', { debugLogging: false });
+            logger._reset();
+            (vscodeMock.workspace.onDidChangeConfiguration as jest.Mock).mockClear();
+            logger.initialize(vscodeMock.createMockExtensionContext());
+            const onChange = (vscodeMock.workspace.onDidChangeConfiguration as jest.Mock).mock.calls[0][0];
+
+            vscodeMock.__setMockConfig('sqlCrack.advanced', { debugLogging: true });
+            onChange({ affectsConfiguration: (key: string) => key === 'sqlCrack.defaultDialect' });
+            logger.debug('ignored');
+            expect(mockOutputChannel.appendLine).not.toHaveBeenCalled();
+
+            onChange({ affectsConfiguration: (key: string) => key === 'sqlCrack.advanced.debugLogging' });
+            logger.debug('now visible');
+            expect(mockOutputChannel.appendLine).toHaveBeenCalledWith(expect.stringContaining('[DEBUG] now visible'));
+        });
     });
 
     describe('show', () => {

@@ -21,7 +21,11 @@ export function calculateEnhancedMetrics(context: ParserContext, nodes: FlowNode
         targets.push(edge.target);
         outgoingByNode.set(edge.source, targets);
     });
-    context.stats.maxFanOut = Math.max(0, ...Array.from(fanOutMap.values()));
+    let maxFanOut = 0;
+    for (const count of fanOutMap.values()) {
+        maxFanOut = Math.max(maxFanOut, count);
+    }
+    context.stats.maxFanOut = maxFanOut;
 
     // Calculate critical path length (longest path from source to result)
     const pathLengthMemo = new Map<string, number>();
@@ -29,17 +33,31 @@ export function calculateEnhancedMetrics(context: ParserContext, nodes: FlowNode
     const calculatePathLength = (nodeId: string): number => {
         const memoized = pathLengthMemo.get(nodeId);
         if (memoized !== undefined) {return memoized;}
-        if (visiting.has(nodeId)) {return 0;}
+        const stack = [{ nodeId, nextTarget: 0, longestChild: 0 }];
         visiting.add(nodeId);
-
-        const outgoing = outgoingByNode.get(nodeId) || [];
-        const pathLength = outgoing.length === 0
-            ? 1
-            : 1 + Math.max(...outgoing.map(calculatePathLength));
-
-        visiting.delete(nodeId);
-        pathLengthMemo.set(nodeId, pathLength);
-        return pathLength;
+        while (stack.length > 0) {
+            const frame = stack[stack.length - 1];
+            const outgoing = outgoingByNode.get(frame.nodeId) || [];
+            if (frame.nextTarget < outgoing.length) {
+                const target = outgoing[frame.nextTarget++];
+                const targetLength = pathLengthMemo.get(target);
+                if (targetLength !== undefined) {
+                    frame.longestChild = Math.max(frame.longestChild, targetLength);
+                } else if (!visiting.has(target)) {
+                    visiting.add(target);
+                    stack.push({ nodeId: target, nextTarget: 0, longestChild: 0 });
+                }
+                // An edge to the active path closes a cycle; do not recurse.
+                continue;
+            }
+            const pathLength = frame.longestChild + 1;
+            pathLengthMemo.set(frame.nodeId, pathLength);
+            visiting.delete(frame.nodeId);
+            stack.pop();
+            const parent = stack[stack.length - 1];
+            if (parent) { parent.longestChild = Math.max(parent.longestChild, pathLength); }
+        }
+        return pathLengthMemo.get(nodeId)!;
     };
 
     // Find root nodes (nodes with no incoming edges)
@@ -47,10 +65,11 @@ export function calculateEnhancedMetrics(context: ParserContext, nodes: FlowNode
     const rootNodes = nodes.filter(n => !nodesWithIncoming.has(n.id));
     const pathStartNodes = rootNodes.length > 0 ? rootNodes : nodes;
 
-    context.stats.criticalPathLength = Math.max(
-        0,
-        ...pathStartNodes.map(node => calculatePathLength(node.id))
-    );
+    let criticalPathLength = 0;
+    for (const node of pathStartNodes) {
+        criticalPathLength = Math.max(criticalPathLength, calculatePathLength(node.id));
+    }
+    context.stats.criticalPathLength = criticalPathLength;
 
     // Complexity breakdown
     context.stats.complexityBreakdown = {

@@ -8,7 +8,7 @@ import {
 } from './types';
 import { readColumnIdentifier } from './astIdentifiers';
 import { logger } from '../../logger';
-import { unwrapIdentifierValue } from '../../shared';
+import { isLambdaParameterRef, unwrapIdentifierValue } from '../../shared';
 import type {
     AstSelectStatement,
     AstColumn,
@@ -18,7 +18,8 @@ import type {
     AstCaseExpr,
     AstWindowFuncExpr,
     AstColumnRef,
-    AstTableIdentifier
+    AstTableIdentifier,
+    AstUnaryExpr,
 } from './astTypes';
 
 /**
@@ -120,6 +121,8 @@ export class TransformExtractor {
         tableAliases: Map<string, string>
     ): void {
         if (!expr) {return;}
+        // `x` in `transform(items, x -> x.price)` is a lambda parameter, not a column.
+        if (isLambdaParameterRef(expr)) {return;}
 
         // Direct column reference
         if (expr.type === 'column_ref') {
@@ -147,8 +150,8 @@ export class TransformExtractor {
         }
 
         // Unary expression (-a, +a, NOT a)
-        if (expr.type === 'unary_expr') {
-            this.extractColumnsFromExpression(expr.expr as AstExpression, columns, tableAliases);
+        if (expr.type === 'unary_expr' || expr.type === 'lambda') {
+            this.extractColumnsFromExpression((expr as AstUnaryExpr).expr, columns, tableAliases);
             return;
         }
 

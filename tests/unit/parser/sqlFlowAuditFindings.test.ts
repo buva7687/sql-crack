@@ -4,6 +4,7 @@ import { preprocessTransactSqlSyntax } from '../../../src/webview/parser/dialect
 import { computeCompareDiff } from '../../../src/webview/ui/compareView';
 import { ReferenceExtractor } from '../../../src/workspace/extraction';
 import { splitSqlStatementsWithOffsets } from '../../../src/webview/parser/validation/splitting';
+import { countSqlScans } from '../../helpers/workBounds';
 
 describe('SQL Flow parser audit regressions', () => {
     it('connects only the unqualified relation to a same-named CTE', () => {
@@ -344,13 +345,17 @@ describe('SQL Flow parser audit regressions', () => {
         const sql = `WITH ${ctes.join(',\n')}\nSELECT cte_${cteCount - 1}_col_0 FROM cte_${cteCount - 1}`;
         expect(sql.length).toBeGreaterThan(55_000);
 
-        const start = performance.now();
-        const result = parseSql(sql, 'PostgreSQL', { allowDialectFallback: false });
-        const elapsedMs = performance.now() - start;
+        let result!: ReturnType<typeof parseSql>;
+        const scans = countSqlScans(sql, () => {
+            result = parseSql(sql, 'PostgreSQL', { allowDialectFallback: false });
+        });
 
         expect(result.error).toBeUndefined();
         expect(result.partial).toBeUndefined();
         expect(result.hints.some(hint => hint.message.includes('dead column'))).toBe(true);
-        expect(elapsedMs).toBeLessThan(2000);
+        // About 15, 1 and 0 now; 2874, 70 and 1326 when scanned per CTE and column.
+        expect(scans.mask).toBeLessThan(40);
+        expect(scans.relations).toBeLessThan(5);
+        expect(scans.tokenize).toBeLessThan(5);
     });
 });

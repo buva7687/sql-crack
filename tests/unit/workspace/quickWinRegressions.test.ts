@@ -154,9 +154,8 @@ describe('Source-level regression guards', () => {
         // The dispose method should NOT contain 'void this.persistIndex()' anymore
         // (persistence is now handled by flushPersist before dispose)
         const disposeMatch = source.match(/dispose\(\):\s*void\s*\{[\s\S]*?^\s{4}\}/m);
-        if (disposeMatch) {
-            expect(disposeMatch[0]).not.toContain('persistIndex');
-        }
+        expect(disposeMatch).not.toBeNull();
+        expect(disposeMatch![0]).not.toContain('persistIndex');
     });
 
     it('perfBaseline.test.ts: thresholds use configurable multiplier', () => {

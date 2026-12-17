@@ -34,12 +34,12 @@ Thank you for your interest in contributing. Here’s how to get started.
 
 2. **Make your changes** and ensure:
    - `npm install` has been run (required before any build/test commands).
-   - `npx tsc --noEmit` passes with zero errors.
+   - `npm run typecheck` passes with zero errors (it checks both `src` and `tests`, as CI does).
    - `npm run test` passes. Run `npm run test:perf` separately for the performance gates.
    - `npm run compile` succeeds.
    - `npm run lint` passes.
 
-3. **Commit** with a clear message (e.g. `feat: Add X`, `fix: Y`).
+3. **Commit** with a clear message in the form `type(scope): description` (e.g. `feat(parser): support X`, `fix(workspace): Y`).
 
 4. **Push** and open a **Pull Request** against `main`.
 
@@ -61,4 +61,4 @@ Set `VSCODE_TEST_VSIX` to a packaged `.vsix` path to run those checks against a 
 
 Set `VSCODE_TEST_RESTRICTED=1` with a packaged VSIX to test an untrusted temporary workspace. This mode asserts that Restricted Mode is active before checking SQL Crack activation and visualization.
 
-Run checks locally and batch fixes before pushing. Routine CI runs Node 20/22 tests, coverage on Node 22, dependency auditing, performance gates, packaging and Linux/stable installed smoke tests. Superseded runs are cancelled. Marking a draft PR ready for review runs the full Linux/macOS/Windows matrix against VS Code 1.85 and stable. After later changes, request a fresh full matrix with **Actions → Tests → Run workflow**, select the candidate branch and leave **full_matrix** checked. The manual option becomes available after this workflow is merged into the default branch. All smoke tests install the same VSIX built once by the build job.
+Run checks locally and batch fixes before pushing. Routine CI runs Node 20/22 tests, coverage on Node 22, Windows unit tests, dependency auditing, performance gates, packaging and Linux/stable installed smoke tests. Superseded runs are cancelled. Marking a draft PR ready for review runs the full Linux/macOS/Windows matrix against VS Code 1.85 and stable. After later changes, request a fresh full matrix with **Actions → Tests → Run workflow**, select the candidate branch and leave **full_matrix** checked. All smoke tests install the same VSIX built once by the build job.

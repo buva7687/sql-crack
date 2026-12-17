@@ -182,10 +182,8 @@ import {
 } from './features/columnLineage';
 import { applyFocusModeFeature, clearFocusModeFeature, applyNodeZoomVisibilityFeature } from './features/focusMode';
 import { toggleFullscreen as toggleFullscreenFeature } from './features/fullscreen';
-import { getQueryComplexityInfoFeature } from './features/queryComplexity';
 import {
     getJoinColorFeature,
-    getJoinDescriptionFeature,
     getJoinVennDiagramFeature,
     getKeyboardShortcutsFeature,
 } from './features/rendererMetadata';
@@ -1517,13 +1515,6 @@ export function setVirtualizationEnabled(enabled: boolean): void {
 }
 
 /**
- * Get virtualization status
- */
-export function isVirtualizationEnabled(): boolean {
-    return virtualizationEnabled;
-}
-
-/**
  * Update cloud container and arrow positions when node or cloud is dragged.
  * Arrow positioning is dynamic: if cloud is to the right of node, arrow starts from left side of cloud.
  * If cloud is to the left of node, arrow starts from right side of cloud.
@@ -1708,7 +1699,6 @@ export function render(result: ParseResult, options?: RenderOptions): void {
         hideColumnLineagePanel();
         state.showColumnFlows = false;
         setColumnLineageBannerVisible(false);
-        updateLegendPanel();
 
         if (searchBox && searchBox.value) {
             searchBox.value = '';
@@ -1737,9 +1727,6 @@ export function render(result: ParseResult, options?: RenderOptions): void {
         currentClusters = [];
         clusterNodeMap = new Map();
     }
-
-    // Reset highlight state
-    state.highlightedColumnSources = [];
 
     // Reset zoom state when rendering new query
     state.zoomedNodeId = null;
@@ -2891,11 +2878,6 @@ function notifyRendererStateChanged(): void {
 // FEATURE: Color Legend
 // ============================================================
 
-/** @deprecated Legend content is now managed by the bottom legend bar module */
-function updateLegendPanel(): void {
-    // No-op: the bottom legend bar (legendBar.ts) manages its own content
-}
-
 export function toggleLegend(show?: boolean): void {
     toggleLegendBar(show);
     state.legendVisible = isLegendBarVisible();
@@ -3287,14 +3269,6 @@ function updateMinimapViewport(): void {
 
 function setupMinimapDrag(minimapContainer: HTMLDivElement): void {
     setupMinimapDragFeature(minimapContainer, getMinimapContext(), updateTransform);
-}
-
-// ============================================================
-// FEATURE: Query Complexity Info Badge
-// ============================================================
-
-export function getQueryComplexityInfo(): { nodeCount: number; tableCount: number; depth: number; isComplex: boolean } {
-    return getQueryComplexityInfoFeature(currentNodes, currentEdges);
 }
 
 // ============================================================
@@ -3763,8 +3737,6 @@ export function toggleColumnFlows(show?: boolean): void {
         }
     }
 
-    // Update legend
-    updateLegendPanel();
     notifyRendererStateChanged();
 }
 
@@ -3918,8 +3890,4 @@ export function getJoinVennDiagram(joinType: string, isDark: boolean = true): st
 
 export function getJoinColor(joinType: string): string {
     return getJoinColorFeature(joinType);
-}
-
-export function getJoinDescription(joinType: string): string {
-    return getJoinDescriptionFeature(joinType);
 }

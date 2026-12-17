@@ -134,10 +134,10 @@ describe('HTML escaping in clientScripts.ts', () => {
 
         // These raw patterns should not appear in the lineage rendering section
         // (The regex checks for the specific unescaped pattern in the HTML concat)
-        const lineageSection = script.substring(
-            script.indexOf("case 'lineageResult'"),
-            script.indexOf("case 'impactResult'")
-        );
+        const sectionStart = script.indexOf("case 'upstreamResult'");
+        expect(sectionStart).toBeGreaterThan(-1);
+        const lineageSection = script.substring(sectionStart, script.indexOf("case 'impactResult'"));
+        expect(lineageSection).toContain('escapeHtmlSafe(n.name)');
 
         // Raw n.name/n.type in HTML concat should not exist
         expect(lineageSection).not.toMatch(/\+ n\.name \+ '</);

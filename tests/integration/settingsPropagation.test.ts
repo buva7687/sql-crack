@@ -78,25 +78,6 @@ describe('Settings Propagation', () => {
     // 1. normalizeDialect
     // --------------------------------------------------------
     describe('normalizeDialect()', () => {
-        it('maps "SQL Server" to "TransactSQL"', () => {
-            expect(normalizeDialect('SQL Server')).toBe('TransactSQL');
-        });
-
-        it('maps "PL/SQL" to "Oracle"', () => {
-            expect(normalizeDialect('PL/SQL')).toBe('Oracle');
-        });
-
-        it('passes through all standard dialects unchanged', () => {
-            const standardDialects = [
-                'MySQL', 'PostgreSQL', 'Snowflake', 'BigQuery',
-                'Redshift', 'Hive', 'SQLite', 'TransactSQL',
-                'Oracle', 'Teradata', 'Athena', 'Trino', 'MariaDB',
-            ];
-            for (const d of standardDialects) {
-                expect(normalizeDialect(d)).toBe(d);
-            }
-        });
-
         it('all package.json defaultDialect enum values survive normalizeDialect', () => {
             const enumValues: string[] = configProps['sqlCrack.defaultDialect'].enum;
             for (const val of enumValues) {

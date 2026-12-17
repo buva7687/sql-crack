@@ -294,8 +294,6 @@ interface FitViewOptions {
      * minimap is shown during render, so the caller passes whether it will be.
      */
     minimapReserve?: number;
-    /** @deprecated fitView measures the child layout produced during render. */
-    layoutSubflowNodesVertical?: (children: FlowNode[], edges: FlowEdge[]) => { width: number; height: number };
 }
 
 export function measureGraphBounds(

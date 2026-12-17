@@ -1,7 +1,7 @@
-import { astifySql, prepareSqlAst } from '../astUtils';
 import { Parser } from 'node-sql-parser';
 import type { FlowEdge, FlowNode, ParseResult, QueryStats } from '../../types';
 import type { ParserContext } from '../context';
+import { astifySql, prepareSqlAst } from '../astUtils';
 import {
     findMatchingParen,
     maskStringsAndComments,
@@ -442,7 +442,7 @@ export function tryParseCompatibleOracleInsertStatement(args: TryParseCompatible
     const edges: FlowEdge[] = [];
     const branchDetails = branches.map(describeBranch);
 
-    let sourceRootId: string | null = null;
+    let sourceRootId: string | null;
     const selectAst = parseSelectAst(querySql);
     if (selectAst) {
         const previousType = context.statementType;

@@ -49,17 +49,6 @@ describe('AbortController event listener cleanup', () => {
         });
     });
 
-    it('barrel index re-exports all dispose functions', () => {
-        const indexSource = readFileSync(join(uiDir, 'index.ts'), 'utf8');
-        expect(indexSource).toContain('disposeToolbar');
-        expect(indexSource).toContain('disposeBatchTabs');
-        expect(indexSource).toContain('disposeBreadcrumbBar');
-        expect(indexSource).toContain('disposeLegendBar');
-        expect(indexSource).toContain('disposeCommandBar');
-        expect(indexSource).toContain('disposeLayoutPicker');
-        expect(indexSource).toContain('disposeExportDropdown');
-    });
-
     describe('resizablePanel', () => {
         const source = readFileSync(join(uiDir, 'resizablePanel.ts'), 'utf8');
 

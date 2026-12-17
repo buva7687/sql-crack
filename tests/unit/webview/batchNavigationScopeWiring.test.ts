@@ -15,6 +15,5 @@ describe('batch navigation scope wiring', () => {
 
     it('re-exports scope helper from ui barrel', () => {
         expect(uiIndex).toContain('getScopedAdjacentQueryIndex');
-        expect(uiIndex).toContain('BatchNavigationScope');
     });
 });

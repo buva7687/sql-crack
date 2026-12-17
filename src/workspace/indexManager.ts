@@ -19,10 +19,18 @@ import { DEFAULT_WORKSPACE_SQL_FILE_SIZE, WorkspaceScanner } from './scanner';
 import { DiskIndexCache } from './diskIndexCache';
 import { normalizeFileExtensions } from '../shared/fileExtensions';
 import { normalizeAdvancedLimit } from '../shared/limits';
-import { getQualifiedKey, IdentifierQualification, normalizeIdentifier } from './identifiers';
+import {
+    getDefinitionKey,
+    getDefinitionNameKey,
+    getQualifiedKey,
+    getReferenceKey,
+    getReferenceNameKey,
+    IdentifierQualification,
+    normalizeIdentifier,
+} from './identifiers';
 import { logger } from '../logger';
 
-const INDEX_VERSION = 12; // Rebuild analyses with scoped CTEs and statement-level column mappings
+const INDEX_VERSION = 18; // Rebuild T-SQL declaration and procedure dependencies
 const DEFAULT_AUTO_INDEX_THRESHOLD = 50;
 const DEFAULT_CACHE_TTL_HOURS = 24;
 const DEFAULT_MAX_CACHE_BYTES = 4 * 1024 * 1024; // 4MB safety limit for workspaceState
@@ -31,32 +39,6 @@ let workspaceIndexPersistQueue: Promise<void> = Promise.resolve();
 
 function isFileNotFoundCode(code: string | undefined): boolean {
     return code === 'FileNotFound' || code === 'ENOENT';
-}
-
-function getDefinitionKey(definition: SchemaDefinition): string {
-    return getQualifiedKey(definition.name, definition.schema, definition);
-}
-
-function getReferenceKey(reference: TableReference): string {
-    return getQualifiedKey(reference.tableName, reference.schema, reference);
-}
-
-function getDefinitionNameKey(definition: SchemaDefinition | undefined): string | undefined {
-    return normalizeIdentifier(
-        definition?.name,
-        definition?.nameQuoted,
-        definition?.identifierCaseFolding,
-        definition?.quotedIdentifiersCaseSensitive
-    );
-}
-
-function getReferenceNameKey(reference: TableReference | undefined): string | undefined {
-    return normalizeIdentifier(
-        reference?.tableName,
-        reference?.nameQuoted,
-        reference?.identifierCaseFolding,
-        reference?.quotedIdentifiersCaseSensitive
-    );
 }
 
 /**
@@ -969,6 +951,10 @@ export class IndexManager {
 
         // Recreate watcher when settings change
         this._configDisposable = vscode.workspace.onDidChangeConfiguration(e => {
+            if (e.affectsConfiguration('sqlCrack.advanced.cacheTTLHours')
+                && vscode.workspace.getConfiguration('sqlCrack.advanced').get<number>('cacheTTLHours', DEFAULT_CACHE_TTL_HOURS) === 0) {
+                void this.enqueuePersist(undefined).catch(error => logger.warn(`[IndexManager] Failed to remove disabled cache: ${String(error)}`));
+            }
             if (e.affectsConfiguration('sqlCrack.additionalFileExtensions')) {
                 this.disposeFileWatcherResources();
                 this.fileWatcher = vscode.workspace.createFileSystemWatcher(this.getWatcherGlob());
@@ -1109,14 +1095,6 @@ export class IndexManager {
     /**
      * Load cached index from workspace state
      */
-    /**
-     * The classification of the most recent {@link loadCachedIndex} attempt.
-     * Exposed via {@link initialize} so callers can react to each case.
-     */
-    getLastCacheState(): WorkspaceCacheState {
-        return this._lastCacheState;
-    }
-
     private async loadCachedIndex(currentFiles: vscode.Uri[]): Promise<WorkspaceIndex | null> {
         // Check advanced settings
         const config = vscode.workspace.getConfiguration('sqlCrack.advanced');
@@ -1124,6 +1102,7 @@ export class IndexManager {
 
         // If TTL is 0, caching is disabled
         if (cacheTTLHours === 0) {
+            await this.enqueuePersist(undefined);
             logger.debug('[IndexManager] Caching disabled (TTL=0) - rebuilding index');
             this._lastCacheState = 'disabled';
             return null;
@@ -1392,6 +1371,11 @@ export class IndexManager {
 
     private async persistIndex(allowDisposed = false): Promise<void> {
         if ((!allowDisposed && this._disposed) || !this.index) {return;}
+        const ttl = vscode.workspace.getConfiguration('sqlCrack.advanced').get<number>('cacheTTLHours', DEFAULT_CACHE_TTL_HOURS);
+        if (normalizeAdvancedLimit(ttl, DEFAULT_CACHE_TTL_HOURS, 0, 168) === 0) {
+            await this.enqueuePersist(undefined);
+            return;
+        }
 
         // Convert Maps to arrays for JSON serialization
         const serializable: SerializedWorkspaceIndex = {

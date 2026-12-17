@@ -1,5 +1,11 @@
 import { getQualifiedKey } from './identifiers';
-import type { TableReference } from './types';
+import type { SchemaDefinition, TableReference } from './types';
+
+export function isQueryBackedTable(definition: SchemaDefinition): boolean {
+    return definition.type === 'table' && (definition.queryBacked === true
+        || /\bAS\s+(?:SELECT|\()/i.test(definition.sql)
+        || /^\s*(?:WITH[\s\S]+?)?SELECT[\s\S]+?\bINTO\b/i.test(definition.sql));
+}
 
 interface StatementRelations {
     inputs: Map<string, TableReference>;

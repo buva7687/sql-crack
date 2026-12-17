@@ -46,7 +46,7 @@ const VALID_LAYOUT_TYPES: readonly string[] = ['vertical', 'horizontal', 'compac
 const VALID_FOCUS_MODES: readonly string[] = ['all', 'upstream', 'downstream'];
 const VALID_DIALECTS: readonly string[] = [
     'MySQL', 'PostgreSQL', 'TransactSQL', 'MariaDB', 'SQLite', 'Snowflake', 'BigQuery',
-    'Hive', 'Redshift', 'Athena', 'Trino', 'Oracle', 'Teradata',
+    'Hive', 'Redshift', 'Athena', 'Trino', 'Oracle', 'Teradata', 'Databricks',
 ];
 
 /** `layout` is handed to switchLayout() and drives edge-path geometry. */

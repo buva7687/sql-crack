@@ -1,3 +1,5 @@
+import { stripSqlComments } from '../../../shared/stringUtils';
+
 function createCommentMask(sql: string): boolean[] {
     const mask = new Array<boolean>(sql.length).fill(false);
     let i = 0;
@@ -416,19 +418,6 @@ function processExpressions(sql: string, output: string[], ignored: boolean[]): 
     return found;
 }
 
-/** Returns true if the SQL contains Jinja/DBT template syntax outside SQL comments. */
-export function containsJinjaTemplates(sql: string): boolean {
-    const ignored = createCommentMask(sql);
-
-    for (let i = 0; i < sql.length - 1; i++) {
-        if (canStartTag(sql, ignored, i, '{{') || canStartTag(sql, ignored, i, '{%') || canStartTag(sql, ignored, i, '{#')) {
-            return true;
-        }
-    }
-
-    return false;
-}
-
 /**
  * Rewrites Jinja templates to plain SQL identifiers/placeholders while preserving
  * line count and character offsets.
@@ -447,4 +436,10 @@ export function preprocessJinjaTemplates(sql: string): { rewritten: string; hadJ
         rewritten: output.join(''),
         hadJinja,
     };
+}
+
+/** True when the SQL has something to parse once Jinja templates and comments are removed. */
+export function hasExecutableSql(sql: string): boolean {
+    const { rewritten } = preprocessJinjaTemplates(sql);
+    return stripSqlComments(rewritten, { preserveHashTempIdentifiers: false }).trim().length > 0;
 }

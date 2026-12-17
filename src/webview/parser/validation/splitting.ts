@@ -1,5 +1,6 @@
 import { dialectSupportsBackslashEscapes, dialectSupportsHashComments, getDollarQuoteDelimiterAt, isHashTempTableIdentifierAt, isPostgresJsonPathOperatorAt } from '../../../shared/stringUtils';
 import type { SqlDialect } from '../../types/parser';
+import { splitSqlServerSessionStatements } from '../../../shared';
 import { maskStringsAndComments } from '../dialects/preprocessing';
 
 export function stripLeadingComments(sql: string, nestedBlockComments = true): string {
@@ -460,7 +461,12 @@ export function splitSqlStatements(sql: string, dialect: SqlDialect = 'MySQL'): 
 export function splitSqlStatementsWithOffsets(sql: string, dialect: SqlDialect = 'MySQL'): SqlStatementSpan[] {
     const statements: SqlStatementSpan[] = [];
     scanSqlStatements(sql, (statement, start) => {
-        statements.push({ sql: statement, start });
+        if (dialect === 'TransactSQL') {
+            for (const span of splitSqlServerSessionStatements(statement)) {
+                const leading = span.sql.length - span.sql.trimStart().length;
+                if (span.sql.trim()) { statements.push({ sql: span.sql.trim(), start: start + span.start + leading }); }
+            }
+        } else { statements.push({ sql: statement, start }); }
     }, dialect);
     return statements;
 }

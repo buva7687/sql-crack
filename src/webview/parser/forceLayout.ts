@@ -4,6 +4,7 @@
 import dagre from 'dagre';
 import * as d3Force from 'd3-force';
 import { FlowNode, FlowEdge } from '../types';
+import { layoutGraphLayered, needsFastLayout } from './layeredLayout';
 
 /**
  * Horizontal layout using dagre with left-to-right direction
@@ -15,6 +16,10 @@ export function layoutGraphHorizontal(
     bottomUp: boolean = false
 ): void {
     if (nodes.length === 0) { return; }
+    if (needsFastLayout(nodes, edges)) {
+        layoutGraphLayered(nodes, edges, { horizontal: true, bottomUp, nodesep: 50, ranksep: 100, margin: 20 });
+        return;
+    }
 
     const g = new dagre.graphlib.Graph();
     g.setGraph({
@@ -59,6 +64,10 @@ export function layoutGraphCompact(
     bottomUp: boolean = false
 ): void {
     if (nodes.length === 0) { return; }
+    if (needsFastLayout(nodes, edges)) {
+        layoutGraphLayered(nodes, edges, { bottomUp, nodesep: 30, ranksep: 50, margin: 15 });
+        return;
+    }
 
     const g = new dagre.graphlib.Graph();
     g.setGraph({

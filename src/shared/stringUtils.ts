@@ -168,7 +168,7 @@ export interface StripSqlCommentsOptions {
     preserveHashTempIdentifiers?: boolean;
     /**
      * Set false for dialects where `\` is an ordinary character inside quotes
-     * (see `dialectSupportsBackslashEscapes`). Defaults to true.
+     * (see `dialectSupportsBackslashEscapes`). The masker defaults to true; comment stripping defaults to false.
      */
     backslashEscapes?: boolean;
     /**
@@ -176,11 +176,12 @@ export interface StripSqlCommentsOptions {
      * comment (see `dialectSupportsHashComments`). Defaults to true.
      */
     hashComments?: boolean;
+    /** Square brackets delimit identifiers in SQL Server/SQLite. Stripping defaults to false, masking to true. */
+    bracketIdentifiers?: boolean;
 }
 
 const DOLLAR_QUOTE_DELIMITER_PATTERN = /^\$(?:[_\p{L}][_\p{L}\p{M}\p{N}]*)?\$/u;
 const SQL_IDENTIFIER_CONTINUATION_PATTERN = /[_$\p{L}\p{M}\p{N}]/u;
-const DELIMITER_DIRECTIVE_PATTERN = /^[ \t]*DELIMITER[ \t]+$/i;
 
 function getPreviousCodePoint(sql: string, offset: number): string {
     if (offset <= 0) {
@@ -222,12 +223,14 @@ export function getDollarQuoteDelimiterAt(sql: string, offset: number): string |
     if (!delimiter) {
         return null;
     }
-    const lineStart = Math.max(
-        sql.lastIndexOf('\n', offset - 1),
-        sql.lastIndexOf('\r', offset - 1)
-    ) + 1;
-    if (DELIMITER_DIRECTIVE_PATTERN.test(sql.slice(lineStart, offset))) {
-        return null;
+    // Inspect the immediate prefix rather than searching back to the start
+    // of a potentially huge line for every dollar-quoted literal.
+    let prefixEnd = offset;
+    while (prefixEnd > 0 && /[ \t]/.test(sql[prefixEnd - 1])) { prefixEnd--; }
+    if (prefixEnd < offset && sql.slice(Math.max(0, prefixEnd - 9), prefixEnd).toUpperCase() === 'DELIMITER') {
+        let lineStart = prefixEnd - 9;
+        while (lineStart > 0 && /[ \t]/.test(sql[lineStart - 1])) { lineStart--; }
+        if (lineStart === 0 || sql[lineStart - 1] === '\n' || sql[lineStart - 1] === '\r') { return null; }
     }
 
     return delimiter;
@@ -275,7 +278,7 @@ export function maskSqlCommentsPreservingPositions(
             continue;
         }
 
-        if (ch === "'" || ch === '"' || ch === '`' || ch === '[') {
+        if (ch === "'" || ch === '"' || ch === '`' || (ch === '[' && options.bracketIdentifiers !== false)) {
             const start = i;
             const closingQuote = ch === '[' ? ']' : ch;
             const escapesAllowed = ch !== '['
@@ -351,6 +354,8 @@ export function maskSqlCommentsPreservingPositions(
  * Supports nested block comments used by PostgreSQL.
  */
 export function stripSqlComments(sql: string, options: StripSqlCommentsOptions = {}): string {
+    // Without a dialect, use standard SQL quoting. Parser callers supply their rules.
+    options = { backslashEscapes: false, bracketIdentifiers: false, ...options };
     const len = sql.length;
     let out = '';
     let i = 0;
@@ -367,60 +372,29 @@ export function stripSqlComments(sql: string, options: StripSqlCommentsOptions =
             continue;
         }
 
-        // Single-quoted string: pass through verbatim ('' escape)
-        if (ch === "'") {
-            let j = i + 1;
-            out += ch;
-            while (j < len) {
-                if (sql[j] === "'" && j + 1 < len && sql[j + 1] === "'") {
-                    out += "''";
-                    j += 2;
-                } else if (sql[j] === "'") {
-                    out += "'";
-                    j++;
-                    break;
-                } else {
-                    out += sql[j];
-                    j++;
+        // Keep quote handling aligned with the position-preserving masker.
+        if (ch === "'" || ch === '"' || ch === '`' || (ch === '[' && options.bracketIdentifiers !== false)) {
+            const start = i;
+            const closingQuote = ch === '[' ? ']' : ch;
+            const escapesAllowed = ch !== '['
+                && quotedStringAllowsBackslashEscapes(sql, i, options.backslashEscapes !== false);
+            i++;
+            while (i < len) {
+                if (escapesAllowed && sql[i] === '\\' && i + 1 < len) {
+                    i += 2;
+                    continue;
                 }
-            }
-            i = j;
-            continue;
-        }
-
-        // Double-quoted identifier: pass through verbatim
-        if (ch === '"') {
-            let j = i + 1;
-            out += ch;
-            while (j < len) {
-                if (sql[j] === '"') {
-                    out += '"';
-                    j++;
+                if (sql[i] === closingQuote) {
+                    if (i + 1 < len && sql[i + 1] === closingQuote) {
+                        i += 2;
+                        continue;
+                    }
+                    i++;
                     break;
-                } else {
-                    out += sql[j];
-                    j++;
                 }
+                i++;
             }
-            i = j;
-            continue;
-        }
-
-        // Backtick-quoted identifier: pass through verbatim
-        if (ch === '`') {
-            let j = i + 1;
-            out += ch;
-            while (j < len) {
-                if (sql[j] === '`') {
-                    out += '`';
-                    j++;
-                    break;
-                } else {
-                    out += sql[j];
-                    j++;
-                }
-            }
-            i = j;
+            out += sql.slice(start, i);
             continue;
         }
 
@@ -470,4 +444,32 @@ export function stripSqlComments(sql: string, options: StripSqlCommentsOptions =
     }
 
     return out;
+}
+
+// ONLY is reserved in PostgreSQL, so after these tokens it can only be the
+// relation modifier. FETCH FIRST ... ROWS ONLY has none of them in front.
+const POSTGRES_ONLY = /(?:\b(?:FROM|JOIN|UPDATE|USING|INTO|TABLE|EXISTS|TRUNCATE)\s+|,\s*)(ONLY)\b/gi;
+const POSTGRES_RELATION_START = /^\s*(?:[("]|(?!(?:FROM|WHERE|AS|ON|JOIN|SET|USING|GROUP|ORDER|LIMIT|END)\b)[\p{L}_])/iu;
+
+/**
+ * Blank PostgreSQL's `ONLY` relation modifier and the parentheses of
+ * `ONLY (name)`, keeping every other character at its position.
+ */
+export function blankPostgresOnly(sql: string): string {
+    if (!/\bONLY\b/i.test(sql)) { return sql; }
+    const lexing = { backslashEscapes: false, hashComments: false, bracketIdentifiers: false };
+    const masked = maskSqlCommentsPreservingPositions(sql, { ...lexing, maskQuotedText: true });
+    const code = maskSqlCommentsPreservingPositions(sql, lexing);
+    const chars = sql.split('');
+    for (const match of masked.matchAll(POSTGRES_ONLY)) {
+        const end = match.index + match[0].length;
+        if (!POSTGRES_RELATION_START.test(code.slice(end))) { continue; }
+        chars.fill(' ', end - match[1].length, end);
+        const group = /^\s*\(([^()]*)\)/.exec(masked.slice(end));
+        if (group) {
+            chars[end + group[0].indexOf('(')] = ' ';
+            chars[end + group[0].length - 1] = ' ';
+        }
+    }
+    return chars.join('');
 }

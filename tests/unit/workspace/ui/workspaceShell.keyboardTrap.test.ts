@@ -99,7 +99,6 @@ function loadShell() {
         },
     });
 
-    // eslint-disable-next-line no-new-func
     new Function('scope', `with (scope) {\n${getWorkspaceShellScriptFragment()}\n}`)(proxy);
     if (!keydown) {
         throw new Error('keydown handler not registered');

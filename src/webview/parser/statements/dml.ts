@@ -266,7 +266,7 @@ function buildReplacePresentation(context: ParserContext, stmt: any): WritePrese
         details.push(rowDetail);
     }
 
-    if (getInsertLikeSelectAst(stmt)) {
+    if (stmt.values?.type?.toLowerCase() === 'select') {
         const sourceDetail = 'Source: SELECT';
         descriptionParts.push(sourceDetail);
         details.push(sourceDetail);
@@ -308,13 +308,17 @@ export function tryProcessDmlStatements(args: ProcessDmlStatementsArgs): string 
     const stmt = context.statementType === 'update'
         ? normalizeMultiTableUpdate(args.stmt, getTableName)
         : args.stmt;
+    const connectSources = (sourceRootIds: Array<string | null>, target: string): void => {
+        for (const source of sourceRootIds) {
+            if (source) { edges.push({ id: genId('e'), source, target }); }
+        }
+    };
 
     if (context.statementType === 'insert' || context.statementType === 'replace') {
         const writePresentation = context.statementType === 'insert'
             ? buildUpsertPresentation(context, stmt)
             : buildReplacePresentation(context, stmt);
         if (writePresentation) {
-            const insertSourceSelect = getInsertLikeSelectAst(stmt);
             const targetTables = stmt.table ? (Array.isArray(stmt.table) ? stmt.table : [stmt.table]) : [];
             const firstTargetName = targetTables.length === 1 ? getTableName(targetTables[0]) : '';
             const rootLabel = firstTargetName ? `${writePresentation.label} ${firstTargetName}` : writePresentation.label;
@@ -338,18 +342,11 @@ export function tryProcessDmlStatements(args: ProcessDmlStatementsArgs): string 
                 pushHintOnce(context, writePresentation.hint);
             }
 
-            const selectRootId = insertSourceSelect
-                ? processSelect(context, insertSourceSelect, nodes, edges)
-                : null;
+            const sourceRootIds = getInsertSourceSelects(stmt)
+                .map(select => processSelect(context, select, nodes, edges));
 
             if (targetTables.length === 0) {
-                if (selectRootId) {
-                    edges.push({
-                        id: genId('e'),
-                        source: selectRootId,
-                        target: rootId
-                    });
-                }
+                connectSources(sourceRootIds, rootId);
                 return rootId;
             }
 
@@ -374,13 +371,7 @@ export function tryProcessDmlStatements(args: ProcessDmlStatementsArgs): string 
                     height: 60
                 });
 
-                if (selectRootId) {
-                    edges.push({
-                        id: genId('e'),
-                        source: selectRootId,
-                        target: targetId
-                    });
-                }
+                connectSources(sourceRootIds, targetId);
 
                 edges.push({
                     id: genId('e'),
@@ -395,9 +386,9 @@ export function tryProcessDmlStatements(args: ProcessDmlStatementsArgs): string 
 
     // INSERT ... SELECT: render inner SELECT flow, then wire it to write target(s).
     if (context.statementType === 'insert' || context.statementType === 'replace') {
-        const insertSourceSelect = getInsertLikeSelectAst(stmt);
-        if (insertSourceSelect) {
-            const selectRootId = processSelect(context, insertSourceSelect, nodes, edges);
+        const sourceSelects = getInsertSourceSelects(stmt);
+        if (sourceSelects.length > 0) {
+            const sourceRootIds = sourceSelects.map(select => processSelect(context, select, nodes, edges));
             const targetTables = stmt.table ? (Array.isArray(stmt.table) ? stmt.table : [stmt.table]) : [];
             const operationType = context.statementType === 'replace' ? 'REPLACE' : 'INSERT';
             const rootLabel = context.statementType === 'replace' ? 'REPLACE' : 'INSERT';
@@ -416,13 +407,7 @@ export function tryProcessDmlStatements(args: ProcessDmlStatementsArgs): string 
             });
 
             if (targetTables.length === 0) {
-                if (selectRootId) {
-                    edges.push({
-                        id: genId('e'),
-                        source: selectRootId,
-                        target: rootId
-                    });
-                }
+                connectSources(sourceRootIds, rootId);
                 return rootId;
             }
 
@@ -446,13 +431,7 @@ export function tryProcessDmlStatements(args: ProcessDmlStatementsArgs): string 
                     height: 60
                 });
 
-                if (selectRootId) {
-                    edges.push({
-                        id: genId('e'),
-                        source: selectRootId,
-                        target: targetId
-                    });
-                }
+                connectSources(sourceRootIds, targetId);
 
                 edges.push({
                     id: genId('e'),
@@ -500,7 +479,7 @@ export function tryProcessDmlStatements(args: ProcessDmlStatementsArgs): string 
             }
         }
 
-        const whereSelects = extractSelectSubqueriesFromExpression(stmt.where);
+        const whereSelects = extractSelectSubqueriesFromExpression([stmt.where, stmt.set]);
         for (const whereSelect of whereSelects) {
             const whereSourceRootId = processSelect(context, whereSelect, nodes, edges);
             if (whereSourceRootId) {
@@ -621,12 +600,27 @@ export function tryProcessDmlStatements(args: ProcessDmlStatementsArgs): string 
     return null;
 }
 
-function getInsertLikeSelectAst(stmt: any): any | null {
-    if (!stmt || (stmt.type?.toLowerCase() !== 'insert' && stmt.type?.toLowerCase() !== 'replace')) { return null; }
-    const values = stmt.values;
-    if (!values || typeof values !== 'object') { return null; }
-    if (values.type?.toLowerCase() !== 'select') { return null; }
-    return values;
+/**
+ * Queries an INSERT or REPLACE reads: its SELECT, and scalar subqueries in
+ * VALUES, SET, ON DUPLICATE KEY UPDATE, and ON CONFLICT ... DO UPDATE.
+ */
+function getInsertSourceSelects(stmt: any): any[] {
+    const values = stmt.values && typeof stmt.values === 'object' ? stmt.values : null;
+    const isSelect = values?.type?.toLowerCase() === 'select';
+    const conflictAction = stmt.conflict?.action?.expr;
+    const subqueries = extractSelectSubqueriesFromExpression([
+        isSelect ? null : values,
+        stmt.set,
+        stmt.on_duplicate_update?.set,
+        conflictAction?.set,
+        conflictAction?.where,
+    ]);
+    return [
+        ...(isSelect ? [values] : []),
+        ...(subqueries.length > 0 ? [buildSyntheticSelectFromFromItems(subqueries.map((ast, index) => ({
+            expr: { ast }, as: `value_subquery_${index + 1}`,
+        })))] : []),
+    ];
 }
 
 /**

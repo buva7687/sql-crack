@@ -74,10 +74,9 @@ import {
 } from './state/persistedViewState';
 import type { ColorblindMode } from '../shared/theme';
 import type { SqlFlowRuntimeConfig, ViewLocation } from '../shared/messages/sqlFlowRuntimeConfig';
-import { stripSqlComments } from '../shared/stringUtils';
 import { normalizeAdvancedLimit } from '../shared/limits';
 import { shouldSyncRuntimeDefaultDialect } from '../shared/dialect';
-import { preprocessJinjaTemplates } from './parser/dialects/jinjaPreprocessor';
+import { hasExecutableSql } from './parser/dialects/jinjaPreprocessor';
 
 import {
     createToolbar,
@@ -276,10 +275,6 @@ interface PersistedWebviewState {
     renderer: PersistedRendererUiState;
 }
 
-function hasExecutableSql(sql: string): boolean {
-    const { rewritten } = preprocessJinjaTemplates(sql);
-    return stripSqlComments(rewritten, { preserveHashTempIdentifiers: false }).trim().length > 0;
-}
 
 
 function normalizeRuntimeConfig(): { maxFileSizeKB: number; maxStatements: number; deferredQueryThreshold: number; parseTimeoutSeconds: number } {
@@ -494,6 +489,11 @@ function normalizeSqlDialect(token: string): SqlDialect | null {
         bigquery: 'BigQuery',
         redshift: 'Redshift',
         hive: 'Hive',
+        databricks: 'Databricks',
+        spark: 'Databricks',
+        sparksql: 'Databricks',
+        'spark sql': 'Databricks',
+        delta: 'Databricks',
         athena: 'Athena',
         trino: 'Trino',
         mariadb: 'MariaDB',

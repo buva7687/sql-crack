@@ -19,6 +19,7 @@ import {
     getCteNameKey,
     getFromItemDisplayName,
     getFromItemIdentity,
+    getFromItemDetails,
     getFromItemLookupKey,
     getTableName,
     getTableValuedFunctionName,
@@ -912,7 +913,7 @@ function processFromItem(
             description: asJoin
                 ? `Joined table function (${tableValuedFunctionName})`
                 : `Table function source (${tableValuedFunctionName})`,
-            details,
+            details: getFromItemDetails(fromItem, details),
             tableCategory: 'table_function',
             x: 0, y: 0, width: 140, height: 60
         });
@@ -951,12 +952,16 @@ function processFromItem(
     const tableName = getTableName(fromItem);
     if (!tableName) { return null; }
 
-    ctx.stats.tables++;
     const tableId = genId(runtime, 'table');
     const tableAlias = getAstString(fromItem.as)?.trim() || undefined;
     // Determine if this is a CTE reference
     const cteKey = getCteReferenceKey(fromItem, cteNames, ctx.dialect);
-    if (cteKey === undefined) { trackTableUsage(runtime, tableName); }
+    // The running count gates the LIMIT hint; the final count is the usage map's size.
+    ctx.stats.tables++;
+    // CTE references are not tables: keep them out of Tables Used and the final count.
+    if (cteKey === undefined) {
+        trackTableUsage(runtime, tableName);
+    }
     nodes.push({
         id: tableId,
         type: 'table',
@@ -966,7 +971,7 @@ function processFromItem(
         description: cteKey !== undefined
             ? (asJoin ? 'Joined CTE reference' : 'CTE reference')
             : (asJoin ? 'Joined table' : 'Source table'),
-        details: tableAlias ? [`Alias: ${tableAlias}`] : undefined,
+        details: getFromItemDetails(fromItem, tableAlias ? [`Alias: ${tableAlias}`] : undefined),
         tableCategory: cteKey !== undefined ? 'cte_reference' : 'physical',
         x: 0, y: 0, width: 140, height: 60
     });
@@ -1035,6 +1040,7 @@ function parseCteOrSubqueryInternals(
                     const tableId = genId(runtime, 'child_table');
                     const tableAlias = getAstString(fromItem.as)?.trim() || undefined;
                     const cteKey = getCteReferenceKey(fromItem, cteNames, ctx.dialect);
+                    // Track physical tables read inside CTEs and subqueries; skip CTE references.
                     if (cteKey !== undefined) { onCteReference?.(cteKey); } else { trackTableUsage(runtime, tableName); }
                     nodes.push({
                         id: tableId,
@@ -1044,7 +1050,7 @@ function parseCteOrSubqueryInternals(
                         relationIdentity: getFromItemIdentity(fromItem),
                         description: cteKey !== undefined ? 'CTE reference' : 'Table',
                         tableCategory: cteKey !== undefined ? 'cte_reference' : 'physical',
-                        details: tableAlias ? [`Alias: ${tableAlias}`] : undefined,
+                        details: getFromItemDetails(fromItem, tableAlias ? [`Alias: ${tableAlias}`] : undefined),
                         parentId: parentId,
                         depth: depth + 1,
                         x: 0, y: 0, width: 100, height: 32
@@ -1087,7 +1093,7 @@ function parseCteOrSubqueryInternals(
                         relationIdentity: getFromItemIdentity(fromItem),
                         joinType: String(fromItem.join || 'JOIN').toUpperCase(),
                         description: 'Join',
-                        details: joinDetails,
+                        details: getFromItemDetails(fromItem, joinDetails),
                         parentId: parentId,
                         depth: depth + 1,
                         x: 0, y: 0, width: 140, height: 60
@@ -1624,6 +1630,11 @@ function findSubqueriesInExpression(expr: any, visited: WeakSet<object> = new We
 
     if (expr.value && typeof expr.value === 'object') {
         subqueries.push(...findSubqueriesInExpression(expr.value, visited));
+    }
+    for (const branch of [expr.cond, expr.result, expr.expr_list]) {
+        if (branch && typeof branch === 'object') {
+            subqueries.push(...findSubqueriesInExpression(branch, visited));
+        }
     }
 
     // Recursively check left and right sides of binary expressions

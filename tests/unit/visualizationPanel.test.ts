@@ -32,44 +32,6 @@ describe('visualizationPanel.ts', () => {
         });
     });
 
-    describe('_createUiStateKey patterns', () => {
-        it('creates pin key for pinned tabs', () => {
-            expect(source).toContain("`pin:${options.pinId}`");
-        });
-
-        it('creates doc key for document URIs', () => {
-            expect(source).toContain("`doc:${options.documentUri.toString()}`");
-        });
-
-        it('creates file key for file names', () => {
-            expect(source).toContain("`file:${options.fileName}`");
-        });
-
-        it('returns null when no identifier available', () => {
-            expect(source).toContain('return null');
-        });
-    });
-
-    describe('pinned tabs persistence', () => {
-        it('stores pinned tabs in workspaceState', () => {
-            expect(source).toContain("workspaceState.get<PinnedVisualization[]>('pinnedTabs')");
-            expect(source).toContain("workspaceState.update('pinnedTabs'");
-        });
-
-        it('updates existing pinned tab by id', () => {
-            expect(source).toContain('pinnedTabs.findIndex(t => t.id === pin.id)');
-            expect(source).toContain('pinnedTabs[existingIndex] = pin');
-        });
-
-        it('adds new pinned tab if not exists', () => {
-            expect(source).toContain('pinnedTabs.push(pin)');
-        });
-
-        it('filters out removed pinned tabs', () => {
-            expect(source).toContain('pinnedTabs.filter(t => t.id !== pinId)');
-        });
-    });
-
     describe('pinned panel management', () => {
         it('stores pinned panels in static Map', () => {
             expect(source).toContain('static pinnedPanels: Map<string, VisualizationPanel>');

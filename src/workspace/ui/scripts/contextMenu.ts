@@ -34,7 +34,6 @@ export function getContextMenuScriptFragment(): string {
              */
             const graphMode = typeof currentGraphMode !== 'undefined' ? currentGraphMode : 'tables';
             const isFileNode = nodeData.type === 'file';
-            const isTableNode = nodeData.type === 'table' || nodeData.type === 'view' || nodeData.type === 'external';
 
             const upstreamItem = contextMenu.querySelector('[data-action="showUpstream"]');
             const downstreamItem = contextMenu.querySelector('[data-action="showDownstream"]');

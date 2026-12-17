@@ -12,8 +12,11 @@ import {
 } from './types';
 import { dialectSupportsBackslashEscapes, dialectSupportsHashComments, escapeRegex, getDollarQuoteDelimiterAt, isPostgresJsonPathOperatorAt, maskSqlCommentsPreservingPositions, quotedStringAllowsBackslashEscapes, TextOffsetIndex, unwrapIdentifierValue } from '../../shared';
 import { parseWorkspaceStatement, preprocessSqlForWorkspaceParsing } from '../parserConfig';
+import { collectBacktickIdentifiers, collectDatabricksColumnTypes, restoreDatabricksAst } from '../../webview/parser/dialects/databricks';
 import { getIdentifierSemantics } from '../identifiers';
 import { SCHEMA_SQL_RESERVED_WORDS } from './constants';
+import { findMergeStart } from './mergeStatement';
+import { buildSegmentStarts } from '../../shared/textOffsets';
 
 const SQL_IDENTIFIER_PATTERN =
     '(?:"(?:[^"]|"")*"|`(?:[^`]|``)*`|\\[(?:[^\\]]|\\]\\])*\\]|[\\p{L}\\p{M}\\p{N}_$#@]+)';
@@ -140,23 +143,31 @@ export class SchemaExtractor {
             : this.createSqlSearchViews(normalizedSql);
 
         const dbDialect = this.mapDialect(dialect);
+        // Complex Databricks column types are parsed as JSON; restore them per statement.
+        const databricksColumnTypes = dialect === 'Databricks' ? collectDatabricksColumnTypes(sql) : undefined;
+        const backtickIdentifiers = dialect === 'Databricks' ? collectBacktickIdentifiers(sql) : undefined;
+        const originalStarts = dialect === 'Databricks' ? buildSegmentStarts(sourceViews.structuralSql, ';') : undefined;
         let fallbackDefinitions: SchemaDefinition[] | undefined;
-        const statementStarts = [0];
-        for (let index = 0; index < normalizedViews.structuralSql.length; index++) {
-            if (normalizedViews.structuralSql[index] === ';') {
-                statementStarts.push(index + 1);
-            }
-        }
+        const statementStarts = buildSegmentStarts(normalizedViews.structuralSql, ';');
 
         for (let statementIndex = 0; statementIndex < statementStarts.length; statementIndex++) {
             const start = statementStarts[statementIndex];
             const end = statementStarts[statementIndex + 1] ?? normalizedSql.length;
             const structuralStatement = normalizedViews.structuralSql.slice(start, end).replace(/;\s*$/, '');
             if (!structuralStatement.trim()) {continue;}
+            // MERGE has no schema definitions. The reference pass owns MERGE
+            // parsing and reports a warning if it needs to fall back.
+            if (findMergeStart(structuralStatement) !== null) {continue;}
+            // Databricks COPY INTO loads files into an existing table and defines nothing.
+            if (dialect === 'Databricks' && /^\s*COPY\s+INTO\b/i.test(structuralStatement)) {continue;}
 
             const definitionStart = definitions.length;
             try {
-                const ast = parseWorkspaceStatement(this.parser, normalizedSql.slice(start, end).replace(/;\s*$/, ''), dbDialect);
+                const ast = parseWorkspaceStatement(this.parser, normalizedSql.slice(start, end).replace(/;\s*$/, ''), dbDialect, backtickIdentifiers);
+                const columnTypes = databricksColumnTypes?.[statementIndex];
+                if (columnTypes?.size) {
+                    restoreDatabricksAst(ast, { joins: [], timeTravel: [], lateralColumns: [], columnTypes });
+                }
                 const statements = Array.isArray(ast) ? ast : [ast];
                 for (const stmt of statements) {
                     if (!stmt) {continue;}
@@ -169,7 +180,10 @@ export class SchemaExtractor {
                             statementIndex,
                             sourceViews
                         );
-                        if (def) {definitions.push(def);}
+                        if (def) {
+                            this.restoreDatabricksDefinitionSource(def, stmt, sql, sourceViews, originalStarts, statementIndex);
+                            definitions.push(def);
+                        }
                     } else if (this.isCreateView(stmt)) {
                         const def = this.parseCreateView(
                             stmt,
@@ -178,7 +192,10 @@ export class SchemaExtractor {
                             statementIndex,
                             sourceViews
                         );
-                        if (def) {definitions.push(def);}
+                        if (def) {
+                            this.restoreDatabricksDefinitionSource(def, stmt, sql, sourceViews, originalStarts, statementIndex);
+                            definitions.push(def);
+                        }
                     }
                 }
             } catch (error) {
@@ -232,6 +249,30 @@ export class SchemaExtractor {
         }
 
         return { definitions, warnings };
+    }
+
+    private restoreDatabricksDefinitionSource(
+        definition: SchemaDefinition,
+        stmt: any,
+        sql: string,
+        sourceViews: SqlSearchViews,
+        originalStarts: number[] | undefined,
+        statementIndex: number,
+    ): void {
+        const start = originalStarts?.[statementIndex];
+        if (start === undefined) {return;}
+        const end = originalStarts?.[statementIndex + 1] ?? sql.length;
+        const source = sourceViews.searchableSql.slice(start, end);
+        const astIdentifier = this.extractTableName(stmt);
+        const isCache = /^\s*CACHE\s+(?:LAZY\s+)?TABLE\b/i.test(source);
+        const isDynamic = [astIdentifier.name, astIdentifier.schema, astIdentifier.catalog]
+            .some(part => part?.includes('${') || /^IDENTIFIER\s*\(/i.test(part ?? ''));
+        if (!isCache && !isDynamic) {return;}
+        if (isDynamic) {Object.assign(definition, astIdentifier);}
+        if (isCache) {definition.queryBacked = true;}
+        const sourceStart = start + source.search(/\S/);
+        definition.lineNumber = this.getLineNumberAtIndex(sql, sourceStart);
+        definition.sql = sql.slice(sourceStart, end).trimEnd();
     }
 
     private formatParserWarning(scope: string, error: unknown): string {
@@ -289,6 +330,7 @@ export class SchemaExtractor {
             'MariaDB': 'mariadb',
             'SQLite': 'sqlite',
             'Snowflake': 'snowflake',
+            'Databricks': 'snowflake',
             'BigQuery': 'bigquery',
             'Hive': 'hive',
             'Redshift': 'redshift',
@@ -315,7 +357,7 @@ export class SchemaExtractor {
     private isCreateView(stmt: any): boolean {
         if (!stmt || !stmt.type) {return false;}
         const type = stmt.type.toLowerCase();
-        return type === 'create' && (
+        return (type === 'create' || (type === 'alter' && stmt.select)) && (
             stmt.keyword?.toLowerCase() === 'view' ||
             stmt.keyword?.toLowerCase() === 'materialized view'
         );
@@ -356,7 +398,7 @@ export class SchemaExtractor {
             };
         } catch (error) {
             const message = error instanceof Error ? error.message : String(error);
-            throw new Error(`CREATE TABLE extraction failed: ${message}`);
+            throw new Error(`CREATE TABLE extraction failed: ${message}`, { cause: error });
         }
     }
 
@@ -396,7 +438,7 @@ export class SchemaExtractor {
             };
         } catch (error) {
             const message = error instanceof Error ? error.message : String(error);
-            throw new Error(`CREATE VIEW extraction failed: ${message}`);
+            throw new Error(`CREATE VIEW extraction failed: ${message}`, { cause: error });
         }
     }
 
@@ -704,7 +746,8 @@ export class SchemaExtractor {
     private createHeaderRegex(type: 'table' | 'view'): RegExp {
         const keyword = type === 'table' ? 'TABLE' : 'VIEW';
         return new RegExp(
-            `(?<![\\w$#@])CREATE\\s+(?:OR\\s+REPLACE\\s+)?(?:TEMP(?:ORARY)?\\s+)?` +
+            // Databricks adds OR REFRESH, GLOBAL TEMP views, and STREAMING and LIVE tables; T-SQL adds OR ALTER.
+            `(?<![\\w$#@])CREATE\\s+(?:OR\\s+(?:REPLACE|REFRESH|ALTER)\\s+)?(?:(?:GLOBAL\\s+)?TEMP(?:ORARY)?\\s+|STREAMING\\s+|LIVE\\s+)?` +
             `(?:MATERIALIZED\\s+)?${keyword}\\s+(?:IF\\s+NOT\\s+EXISTS\\s+)?` +
             `(${SQL_IDENTIFIER_PATTERN})(?:\\s*\\.\\s*(${SQL_IDENTIFIER_PATTERN})?)?`
                 + `(?:\\s*\\.\\s*(${SQL_IDENTIFIER_PATTERN}))?`,

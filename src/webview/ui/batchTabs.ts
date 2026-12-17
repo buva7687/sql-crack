@@ -3,7 +3,7 @@ import { getHighContrastTextColor } from '../constants';
 
 import { BatchParseResult } from '../sqlParser';
 import { ICONS } from '../../shared/icons';
-import { escapeHtml, stripSqlComments, truncateCodePoints } from '../../shared/stringUtils';
+import { escapeHtml, maskSqlCommentsPreservingPositions, stripSqlComments, truncateCodePoints } from '../../shared/stringUtils';
 import { Z_INDEX } from '../../shared/zIndex';
 
 export interface BatchTabsCallbacks {
@@ -449,13 +449,27 @@ export function extractQueryLabel(sql: string, fallbackIndex?: number): string {
     // Strip comments before matching so leading comments don't prevent keyword detection
     const stripped = stripSqlComments(sql);
     const normalized = stripped.replace(/\s+/g, ' ').trim();
+    const insertPattern = /^INSERT\s+(?:INTO|OVERWRITE)\s+(?:TABLE\s+)?(?!(?:LOCAL\s+)?DIRECTORY\b)(\S+)/i;
+    if (/^WITH\b/i.test(normalized)) {
+        const masked = maskSqlCommentsPreservingPositions(normalized, { maskQuotedText: true });
+        let depth = 0;
+        for (let index = 0; index < masked.length; index++) {
+            if (masked[index] === '(') { depth++; continue; }
+            if (masked[index] === ')') { depth--; continue; }
+            if (depth !== 0 || masked[index].toUpperCase() !== 'I' || /[\w$]/.test(masked[index - 1] ?? '')) { continue; }
+            const target = insertPattern.exec(normalized.slice(index));
+            if (target) {
+                return truncateCodePoints(`INSERT ${target[1]}`, 20);
+            }
+        }
+    }
 
     const patterns: Array<{ regex: RegExp; format: (m: RegExpMatchArray) => string }> = [
-        { regex: /^INSERT\s+INTO\s+(\S+)/i, format: m => `INSERT ${m[1]}` },
-        { regex: /^CREATE\s+(?:OR\s+REPLACE\s+)?(?:TEMP(?:ORARY)?\s+)?(TABLE|VIEW|INDEX|FUNCTION|PROCEDURE)\s+(?:IF\s+NOT\s+EXISTS\s+)?(\S+)/i, format: m => `CREATE ${m[2]}` },
+        { regex: insertPattern, format: m => `INSERT ${m[1]}` },
+        { regex: /^CREATE\s+(?:OR\s+(?:REPLACE|REFRESH)\s+)?(?:(?:GLOBAL\s+)?TEMP(?:ORARY)?\s+|EXTERNAL\s+|STREAMING\s+|LIVE\s+|MATERIALIZED\s+)?(TABLE|VIEW|INDEX|FUNCTION|PROCEDURE)\s+(?:IF\s+NOT\s+EXISTS\s+)?(\S+)/i, format: m => `CREATE ${m[2]}` },
         { regex: /^UPDATE\s+(\S+)/i, format: m => `UPDATE ${m[1]}` },
         { regex: /^DELETE\s+FROM\s+(\S+)/i, format: m => `DELETE ${m[1]}` },
-        { regex: /^MERGE\s+INTO\s+(\S+)/i, format: m => `MERGE ${m[1]}` },
+        { regex: /^MERGE\s+(?:WITH\s+SCHEMA\s+EVOLUTION\s+)?INTO\s+(\S+)/i, format: m => `MERGE ${m[1]}` },
         { regex: /^ALTER\s+TABLE\s+(\S+)/i, format: m => `ALTER ${m[1]}` },
         { regex: /^DROP\s+(TABLE|VIEW)\s+(?:IF\s+EXISTS\s+)?(\S+)/i, format: m => `DROP ${m[2]}` },
         { regex: /^WITH\s+(\w+)\s+AS/i, format: m => `CTE ${m[1]}` },

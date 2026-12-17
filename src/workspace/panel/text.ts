@@ -1,10 +1,6 @@
 import { createCspNonce } from '../../nonce';
 import { escapeHtml } from '../../shared/stringUtils';
 
-// Canonical inline-script escaper lives in shared/stringUtils; re-exported here
-// for existing workspace-panel importers.
-export { escapeForInlineScriptValue } from '../../shared/stringUtils';
-
 export function formatDurationText(ms: number): string {
     if (ms < 1000) {
         return '<1s';

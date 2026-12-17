@@ -10,7 +10,7 @@ function flatten(nodes: FlowNode[]): FlowNode[] {
 
 // node-sql-parser's PostgreSQL-family grammars read `a CROSS JOIN b` as `a`
 // aliased CROSS plus an INNER JOIN with no condition.
-const dialects: SqlDialect[] = ['PostgreSQL', 'Snowflake', 'Redshift', 'Trino', 'SQLite', 'Oracle', 'MySQL', 'BigQuery', 'TransactSQL'];
+const dialects: SqlDialect[] = ['PostgreSQL', 'Snowflake', 'Redshift', 'Trino', 'SQLite', 'Oracle', 'Databricks', 'MySQL', 'BigQuery', 'TransactSQL'];
 
 describe('CROSS and NATURAL JOIN parsing', () => {
     it.each(dialects)('keeps CROSS JOIN and the left table alias in %s', (dialect) => {

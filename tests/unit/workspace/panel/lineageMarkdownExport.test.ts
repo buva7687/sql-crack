@@ -23,6 +23,26 @@ function createGraph(): LineageGraph {
 }
 
 describe('workspace/panel/lineageMarkdownExport.ts', () => {
+    it('counts every dependency in a converging diamond graph', () => {
+        const graph = createGraph();
+        const branch = { id: 'view:other_summary', name: 'other_summary', type: 'view' as const, metadata: {} };
+        graph.nodes.set(branch.id, branch);
+        graph.edges = [
+            { id: 'e1', sourceId: 'table:customers', targetId: 'table:orders', type: 'direct', metadata: {} },
+            { id: 'e2', sourceId: 'table:customers', targetId: branch.id, type: 'direct', metadata: {} },
+            { id: 'e3', sourceId: 'table:orders', targetId: 'view:order_summary', type: 'direct', metadata: {} },
+            { id: 'e4', sourceId: branch.id, targetId: 'view:order_summary', type: 'direct', metadata: {} },
+        ];
+        const payload = buildLineageMarkdownExport({
+            flowAnalyzer: new FlowAnalyzer(graph), node: graph.nodes.get('table:customers')!,
+            direction: 'downstream', depth: -1,
+        });
+
+        expect(payload.context.nodeCount).toBe(4);
+        expect(payload.context.edgeCount).toBe(4);
+        expect(payload.markdown).toContain('- Edges: 4');
+    });
+
     it('builds markdown for the current lineage graph view', () => {
         const graph = createGraph();
         const flowAnalyzer = new FlowAnalyzer(graph);

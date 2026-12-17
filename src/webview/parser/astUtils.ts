@@ -1,1 +1,1 @@
-export { astifySql, prepareSqlAst, repairJoinKeywordAliases, unwrapIdentifierValue } from '../../shared/astUtils';
+export { astifySql, getDeclarationQuery, prepareSqlAst, unwrapIdentifierValue } from '../../shared/astUtils';

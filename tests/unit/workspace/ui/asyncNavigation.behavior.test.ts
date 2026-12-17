@@ -2,6 +2,7 @@ import { getWorkspaceRequestStateScriptFragment } from '../../../../src/workspac
 import { getMessageHandlingScriptFragment } from '../../../../src/workspace/ui/scripts/messageHandling';
 import { getViewModeScriptFragment } from '../../../../src/workspace/ui/scripts/viewMode';
 import { getLineageGraphScriptFragment } from '../../../../src/workspace/ui/scripts/lineageGraph';
+import { getWorkspaceShellScriptFragment } from '../../../../src/workspace/ui/scripts/workspaceShell';
 
 function namedFunction(script: string, name: string): string {
     const start = script.indexOf(`function ${name}(`);
@@ -17,15 +18,23 @@ function namedFunction(script: string, name: string): string {
 
 function navigation(initialView = 'impact') {
     let messageHandler: (event: unknown) => void = () => undefined;
-    const posts: Array<{ command: string; requestId?: number }> = [];
+    const posts: Array<{ command: string; requestId?: number; resetForm?: boolean }> = [];
     const impactResults = { innerHTML: '', style: { display: 'none' } };
+    const impactInput = { value: '' };
+    const impactTableId = { value: '', dataset: {} };
     let html = '';
     const content = {
         get innerHTML() { return html; },
         set innerHTML(value: string) { html = value; impactResults.innerHTML = ''; impactResults.style.display = 'none'; },
     };
     const documentStub = {
-        getElementById: (id: string) => id === 'impact-results' && content.innerHTML.includes('id="impact-results"') ? impactResults : null,
+        getElementById: (id: string) => {
+            if (!content.innerHTML.includes('id="' + id + '"')) { return null; }
+            if (id === 'impact-results') { return impactResults; }
+            if (id === 'impact-table-input') { return impactInput; }
+            if (id === 'impact-table-id') { return impactTableId; }
+            return { style: {} };
+        },
         querySelector: () => null,
         querySelectorAll: () => [],
         createElement: () => ({ innerHTML: '', content: { querySelectorAll: () => [] } }),
@@ -39,19 +48,24 @@ function navigation(initialView = 'impact') {
         const svg = null, mainGroup = null, prefersReducedMotion = true;
         const selectionDetails = null, selectionEdgeDetails = null, selectionCrossLinks = null, selectionEmpty = null;
         let navigationOriginLabel = '', navigationOriginType = '';
+        let pendingImpactSelection = null;
         function saveCurrentViewState() {} function restoreViewState() {}
         function updateSidebarSectionsForView() {} function updateBackButtonText() {} function updateWorkspaceBreadcrumb() {}
         function setupVisualLineageSearch() {} function setupImpactForm() {} function setupImpactSummaryDetails() {} function persistImpactResult() {}
+        function clearPersistedImpactResult() {}
         function processLineageGraphResult(message) { setSafeHtml(lineageContent, message.data.html); lineageDetailView = true; }
         ${getWorkspaceRequestStateScriptFragment()}
         ${namedFunction(getViewModeScriptFragment(), 'restoreWorkspaceViewRoot')}
         ${namedFunction(getViewModeScriptFragment(), 'switchToView')}
         ${namedFunction(getLineageGraphScriptFragment(), 'finishLineageSetup')}
+        ${namedFunction(getWorkspaceShellScriptFragment(), 'openImpactFormForTarget')}
+        ${namedFunction(getWorkspaceShellScriptFragment(), 'applyPendingImpactSelection')}
         ${getMessageHandlingScriptFragment()}
         return {
             request: (command) => postWorkspaceMessage({ command }),
             navigate: switchToView,
             back: restoreWorkspaceViewRoot,
+            openImpact: openImpactFormForTarget,
             read: () => ({ view: currentViewMode, html: lineageContent.innerHTML, detail: lineageDetailView }),
             startSetup: () => { lineageSetupInProgress = true; },
             finishSetup: finishLineageSetup
@@ -60,12 +74,47 @@ function navigation(initialView = 'impact') {
     return {
         ...runtime,
         posts,
+        impactInput,
+        impactTableId,
         readImpactResults: () => ({ ...impactResults, style: { ...impactResults.style } }),
         respond: (command: string, requestId: number | undefined, html: string) => messageHandler({ data: { command, data: { requestId, html } } }),
     };
 }
 
 describe('async Workspace navigation', () => {
+    it('requests a fresh form from the Impact back button', () => {
+        const ui = navigation();
+        const previous = ui.request('analyzeImpact');
+        ui.respond('impactResult', previous, 'PREVIOUS REPORT');
+        ui.back();
+        expect(ui.posts.at(-1)).toMatchObject({ command: 'switchToImpactView', resetForm: true });
+        ui.respond('impactFormResult', ui.posts.at(-1)?.requestId, 'NEW FORM');
+        ui.respond('impactResult', previous, 'STALE REPORT');
+        expect(ui.read()).toEqual({ view: 'impact', html: 'NEW FORM', detail: false });
+    });
+
+    it('prefills the newest requested target when its form arrives', () => {
+        const ui = navigation('lineage');
+        ui.openImpact('Orders', 'table:orders', 'table');
+        ui.openImpact('Customers', 'table:customers', 'table');
+        expect(ui.posts.map((post: { resetForm?: boolean }) => post.resetForm)).toEqual([true, true]);
+        const html = '<div id="impact-table-input"></div><div id="impact-table-id"></div><div id="impact-prefill-hint"></div>';
+        ui.respond('impactFormResult', ui.posts[0].requestId, html);
+        expect(ui.impactInput.value).toBe('');
+        ui.respond('impactFormResult', ui.posts[1].requestId, html);
+        expect(ui.impactInput.value).toBe('Customers');
+        expect(ui.impactTableId.value).toBe('table:customers');
+    });
+
+    it('keeps a report that arrives before its form', () => {
+        const ui = navigation('lineage');
+        ui.navigate('impact');
+        const formId = ui.posts.at(-1)?.requestId;
+        ui.respond('impactResult', ui.request('analyzeImpact'), 'REPORT');
+        ui.respond('impactFormResult', formId, 'LATE FORM');
+        expect(ui.read()).toEqual({ view: 'impact', html: 'REPORT', detail: true });
+    });
+
     it('keeps the Impact form when context-menu analysis starts before the form response arrives', () => {
         const ui = navigation('lineage');
         ui.navigate('impact');

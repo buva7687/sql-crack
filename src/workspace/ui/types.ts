@@ -1,7 +1,6 @@
 // UI Types - Interfaces for UI components
 
 import { LineageGraph, LineageNode } from '../lineage/types';
-import { ImpactReport } from '../lineage/impactAnalyzer';
 
 /**
  * UI view mode
@@ -26,30 +25,4 @@ export interface LineageViewOptions {
     showTransformations: boolean;
     highlightPath: string[];
     direction: 'horizontal' | 'vertical';
-}
-
-/**
- * Impact view data
- */
-export interface ImpactViewData {
-    report: ImpactReport;
-    showDetails: boolean;
-}
-
-/**
- * UI action types
- */
-export interface UIAction {
-    type: 'showLineage' | 'showImpact' | 'showUpstream' | 'showDownstream' | 'expandNode';
-    payload: any;
-}
-
-/**
- * UI state
- */
-export interface UIState {
-    currentView: ViewMode;
-    selectedNode?: LineageNode;
-    selectedColumn?: string;
-    highlightPath?: string[];
 }

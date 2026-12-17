@@ -10,6 +10,21 @@ const os = require('os');
   fs.writeFileSync(path.join(workspace, 'query.hql'), 'SELECT id FROM customers');
   fs.writeFileSync(path.join(workspace, 'query.sql'), 'SELECT total FROM orders');
   try {
+    // Bundle source modules into an isolated webview for real DOM/canvas checks.
+    const smokeBundle = path.join(temporary, 'webview-smoke.js');
+    await new Promise((resolve, reject) => {
+      require('webpack')({
+        mode: 'development', devtool: false, target: 'web',
+        entry: path.resolve(__dirname, '../tests/extension-host/webviewSmoke.ts'),
+        output: {path: temporary, filename: 'webview-smoke.js'},
+        resolve: {extensions: ['.ts', '.js']},
+        module: {rules: [{test: /\.ts$/, loader: 'ts-loader', options: {transpileOnly: true, compilerOptions: {rootDir: path.resolve(__dirname, '..')}}}]}
+      }, (error, stats) => {
+        if (error || stats.hasErrors()) reject(error || new Error(stats.toString({all: false, errors: true})));
+        else resolve();
+      });
+    });
+    process.env.SQL_CRACK_WEBVIEW_SMOKE_BUNDLE = smokeBundle;
     const version = process.env.VSCODE_TEST_VERSION || 'stable';
     let developmentPath = path.resolve(__dirname, '..');
     const profile = path.join(temporary, 'profile');
