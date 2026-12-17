@@ -4,6 +4,7 @@ import {
     stripSqlComments,
     truncateCodePoints,
 } from '../../../src/shared/stringUtils';
+import { growthAt8x, LINEAR_GROWTH_LIMIT } from '../../helpers/workBounds';
 
 describe('truncateCodePoints', () => {
     it('does not split an emoji surrogate pair at the truncation boundary', () => {
@@ -215,10 +216,9 @@ describe('maskSqlCommentsPreservingPositions', () => {
 
 describe('getDollarQuoteDelimiterAt', () => {
     it('handles many short dollar-quoted values on one line in linear time', () => {
-        const sql = 'SELECT ' + Array.from({ length: 20000 }, () => '$$body$$').join(', ');
-        const start = performance.now();
-        expect(stripSqlComments(sql)).toBe(sql);
-        expect(performance.now() - start).toBeLessThan(500);
+        const sql = (count: number) => 'SELECT ' + Array.from({ length: count }, () => '$$body$$').join(', ');
+        expect(stripSqlComments(sql(20000))).toBe(sql(20000));
+        expect(growthAt8x(2500, sql, stripSqlComments)).toBeLessThan(LINEAR_GROWTH_LIMIT);
     });
     it('recognizes genuine opening delimiters', () => {
         expect(getDollarQuoteDelimiterAt('AS $$body$$', 3)).toBe('$$');

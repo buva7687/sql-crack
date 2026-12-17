@@ -125,4 +125,20 @@ module.exports = defineConfig(
         files: ['tests/**/*.ts'],
         languageOptions: { globals: globals.jest },
     },
+    {
+        // Wall-clock budgets belong only in the perf gate (npm run test:perf);
+        // see scripts/eslint/noWallClockTiming.js. The extension-host tests use
+        // Date.now() only for polling deadlines.
+        files: ['tests/**/*.ts'],
+        ignores: [
+            'tests/benchmark/**',
+            'tests/webview/perfBaseline.test.ts',
+            'tests/helpers/workBounds.ts',
+            'tests/extension-host/**',
+        ],
+        plugins: { local: { rules: { 'no-wall-clock-timing': require('./scripts/eslint/noWallClockTiming') } } },
+        rules: {
+            'local/no-wall-clock-timing': 'error',
+        },
+    },
 );

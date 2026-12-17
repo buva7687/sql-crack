@@ -1,4 +1,5 @@
 import { SchemaExtractor } from '../../../../src/workspace/extraction/schemaExtractor';
+import { growthAt8x, LINEAR_GROWTH_LIMIT } from '../../../helpers/workBounds';
 
 describe('SchemaExtractor.extractDefinitions', () => {
     let extractor: SchemaExtractor;
@@ -71,18 +72,16 @@ describe('SchemaExtractor.extractDefinitions', () => {
     });
 
     it('extracts thousands of definitions from one file in linear time', () => {
-        const sql = Array.from({ length: 2000 }, (_, index) =>
+        const dump = (count: number) => Array.from({ length: count }, (_, index) =>
             `CREATE TABLE t${index} (\n  id INT,\n  name VARCHAR(10)\n);`
         ).join('\n');
+        const extract = (sql: string) => extractor.extractDefinitions(sql, '/sql/dump.sql', 'MySQL');
 
-        const start = Date.now();
-        const definitions = extractor.extractDefinitions(sql, '/sql/dump.sql', 'MySQL');
-        const elapsed = Date.now() - start;
-
+        const definitions = extract(dump(2000));
         expect(definitions).toHaveLength(2000);
         expect(definitions[1999]).toEqual(expect.objectContaining({ name: 't1999', lineNumber: 7997 }));
-        // Previously ~18 s (cubic prefix rescans); now well under a second.
-        expect(elapsed).toBeLessThan(5000);
+        // Previously ~18 s for 2,000 tables (cubic prefix rescans).
+        expect(growthAt8x(250, dump, extract)).toBeLessThan(LINEAR_GROWTH_LIMIT);
     });
 
     describe('CREATE TABLE via AST parser', () => {

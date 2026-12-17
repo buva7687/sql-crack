@@ -1,9 +1,26 @@
 import { layoutGraph } from '../../../src/webview/parser/layout';
 import { needsFastLayout } from '../../../src/webview/parser/layeredLayout';
 import type { FlowEdge, FlowNode } from '../../../src/webview/types';
+import { growthAt8x, LINEAR_GROWTH_LIMIT } from '../../helpers/workBounds';
 
 const node = (id: string): FlowNode => ({ id, type: 'table', label: id, x: 0, y: 0, width: 120, height: 60 });
 const edge = (source: string, target: string): FlowEdge => ({ id: `${source}-${target}`, source, target });
+
+// Both sizes stay above the 1,000-node threshold so they take the same (fast) layout path.
+const FAST_LAYOUT_MIN_NODES = 1001;
+
+/** A chain with a cycle, a parallel edge, a self-loop, a missing endpoint and two disconnected nodes. */
+function mixedChain(count: number): { nodes: FlowNode[]; edges: FlowEdge[] } {
+    const nodes = Array.from({ length: count }, (_, i) => ({ ...node(`n${i}`), width: 80 + i % 5 * 40, height: 50 + i % 3 * 20 }));
+    const edges = nodes.slice(1, -2).map((n, i) => edge(nodes[i].id, n.id));
+    edges.push(edge('n100', 'n99'), edge('n100', 'n101'), edge('n0', 'n0'), edge('missing', 'n0'));
+    return { nodes, edges };
+}
+
+function union(sources: number): { nodes: FlowNode[]; edges: FlowEdge[] } {
+    const nodes = [...Array.from({ length: sources }, (_, i) => node(`source${i}`)), node('result')];
+    return { nodes, edges: nodes.slice(0, -1).map(n => edge(n.id, 'result')) };
+}
 
 describe('large layered graphs', () => {
     it('keeps the detailed layout up to 1,000 nodes and 1,000 edges', () => {
@@ -15,12 +32,8 @@ describe('large layered graphs', () => {
     });
 
     it('handles deep chains, cycles, parallel edges, disconnected nodes and missing endpoints deterministically', () => {
-        const nodes = Array.from({ length: 6000 }, (_, i) => ({ ...node(`n${i}`), width: 80 + i % 5 * 40, height: 50 + i % 3 * 20 }));
-        const edges = nodes.slice(1, -2).map((n, i) => edge(nodes[i].id, n.id));
-        edges.push(edge('n100', 'n99'), edge('n100', 'n101'), edge('n0', 'n0'), edge('missing', 'n0'));
-        const start = performance.now();
+        const { nodes, edges } = mixedChain(6000);
         layoutGraph(nodes, edges);
-        expect(performance.now() - start).toBeLessThan(1000);
         expect(nodes.every(n => Number.isFinite(n.x) && Number.isFinite(n.y))).toBe(true);
         expect(nodes[99].y).toBe(nodes[100].y);
         expect(nodes[99].x + nodes[99].width).toBeLessThan(nodes[100].x);
@@ -30,19 +43,18 @@ describe('large layered graphs', () => {
         expect(nodes.map(n => [n.x, n.y])).toEqual(positions);
         layoutGraph(nodes, edges, true);
         expect(nodes[101].y + nodes[101].height).toBeLessThan(nodes[100].y);
+        expect(growthAt8x(FAST_LAYOUT_MIN_NODES, mixedChain, graph => layoutGraph(graph.nodes, graph.edges))).toBeLessThan(LINEAR_GROWTH_LIMIT);
     });
 
-    it('lays out a 2,000-source union within the parse budget without losing nodes or edges', () => {
-        const nodes = [...Array.from({ length: 2000 }, (_, i) => node(`source${i}`)), node('result')];
-        const edges = nodes.slice(0, -1).map(n => edge(n.id, 'result'));
+    it('lays out a 2,000-source union in linear time without losing nodes or edges', () => {
+        const { nodes, edges } = union(2000);
         const originalEdges = JSON.stringify(edges);
-        const start = performance.now();
         layoutGraph(nodes, edges);
-        expect(performance.now() - start).toBeLessThan(1000);
         expect(new Set(nodes.map(n => `${n.x},${n.y}`)).size).toBe(nodes.length);
         expect(nodes.every(n => Number.isFinite(n.x) && Number.isFinite(n.y))).toBe(true);
         expect(nodes.slice(0, -1).every(n => n.y + n.height < nodes[2000].y)).toBe(true);
         expect(JSON.stringify(edges)).toBe(originalEdges);
+        expect(growthAt8x(FAST_LAYOUT_MIN_NODES, union, graph => layoutGraph(graph.nodes, graph.edges))).toBeLessThan(LINEAR_GROWTH_LIMIT);
     });
 
     /** `count` tables joined one after another, the shape of a long FROM clause. */

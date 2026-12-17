@@ -1,6 +1,7 @@
 import { calculateEnhancedMetrics } from '../../../../src/webview/parser/hints/metrics';
 import { createFreshContext } from '../../../../src/webview/parser/context';
 import type { FlowNode, FlowEdge } from '../../../../src/webview/types';
+import { growthAt8x, LINEAR_GROWTH_LIMIT } from '../../../helpers/workBounds';
 
 function makeNode(overrides: Partial<FlowNode>): FlowNode {
     return {
@@ -118,30 +119,35 @@ describe('calculateEnhancedMetrics', () => {
     });
 
     it('calculates shared diamond paths without re-exploring every route', () => {
-        const ctx = createFreshContext('PostgreSQL');
-        const nodes: FlowNode[] = [makeNode({ id: 'root' })];
-        const edges: FlowEdge[] = [];
-        let previous = 'root';
+        const diamonds = (count: number) => {
+            const nodes: FlowNode[] = [makeNode({ id: 'root' })];
+            const edges: FlowEdge[] = [];
+            let previous = 'root';
+            for (let index = 0; index < count; index++) {
+                const left = `left-${index}`;
+                const right = `right-${index}`;
+                const merge = `merge-${index}`;
+                nodes.push(makeNode({ id: left }), makeNode({ id: right }), makeNode({ id: merge }));
+                edges.push(
+                    makeEdge(previous, left),
+                    makeEdge(previous, right),
+                    makeEdge(left, merge),
+                    makeEdge(right, merge),
+                );
+                previous = merge;
+            }
+            return { nodes, edges };
+        };
+        const calculate = ({ nodes, edges }: ReturnType<typeof diamonds>) => {
+            const ctx = createFreshContext('PostgreSQL');
+            calculateEnhancedMetrics(ctx, nodes, edges);
+            return ctx;
+        };
 
-        for (let index = 0; index < 20; index++) {
-            const left = `left-${index}`;
-            const right = `right-${index}`;
-            const merge = `merge-${index}`;
-            nodes.push(makeNode({ id: left }), makeNode({ id: right }), makeNode({ id: merge }));
-            edges.push(
-                makeEdge(previous, left),
-                makeEdge(previous, right),
-                makeEdge(left, merge),
-                makeEdge(right, merge),
-            );
-            previous = merge;
-        }
-
-        const startedAt = Date.now();
-        calculateEnhancedMetrics(ctx, nodes, edges);
-
-        expect(ctx.stats.criticalPathLength).toBe(41);
-        expect(Date.now() - startedAt).toBeLessThan(500);
+        expect(calculate(diamonds(20)).stats.criticalPathLength).toBe(41);
+        // Exploring every route doubles the work per diamond. Kept small so that
+        // version fails in well under a second instead of hanging on 2^n routes.
+        expect(growthAt8x(2, diamonds, calculate)).toBeLessThan(LINEAR_GROWTH_LIMIT);
     });
 
     it('computes complexity breakdown', () => {
