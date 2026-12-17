@@ -24,6 +24,7 @@ What actually happened.
 - VS Code Version:
 - SQL Crack Version:
 - OS:
+- SQL Dialect:
 
 ## SQL Sample (if applicable)
 ```sql

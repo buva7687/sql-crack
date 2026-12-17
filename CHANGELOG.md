@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.1.0] - 2026-12-17
+
 ### Added
 - Databricks SQL dialect, with Spark aliases, in SQL Flow and Workspace extraction. Covers three-part Unity Catalog names, backtick identifiers, Delta tables (`USING DELTA`, table options, complex column types, identity columns), `MERGE` with `UPDATE SET *` / `INSERT *` / `WHEN NOT MATCHED BY SOURCE`, `INSERT OVERWRITE` and `REPLACE WHERE`, time travel (shown on the table node), `LEFT SEMI` / `LEFT ANTI` joins, `LATERAL VIEW`, `GROUP BY ALL`, `SELECT * EXCEPT`, streaming tables, materialized views, pipeline expectations, `read_files` and other table functions, and maintenance commands such as `OPTIMIZE` and `VACUUM`.
 - Automatic detection of Databricks SQL, and a hint to switch to Databricks when its syntax appears under another dialect.
@@ -1838,7 +1840,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ---
 
-[Unreleased]: https://github.com/buva7687/sql-crack/compare/v1.0.2...HEAD
+[Unreleased]: https://github.com/buva7687/sql-crack/compare/v1.1.0...HEAD
+[1.1.0]: https://github.com/buva7687/sql-crack/compare/v1.0.2...v1.1.0
 [1.0.2]: https://github.com/buva7687/sql-crack/compare/v1.0.1...v1.0.2
 [1.0.1]: https://github.com/buva7687/sql-crack/compare/v1.0.0...v1.0.1
 [1.0.0]: https://github.com/buva7687/sql-crack/compare/v0.9.4...v1.0.0

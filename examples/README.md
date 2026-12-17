@@ -1,15 +1,16 @@
 # SQL Crack Examples
 
-Interactive examples to explore SQL Crack features. Open any file and press `Cmd+Shift+L` (Mac) or `Ctrl+Shift+L` (Windows/Linux) to visualize.
+Interactive examples to explore SQL Crack features. Open any file and press `Cmd+K`, then `Q` (Mac) or `Ctrl+K`, then `Q` (Windows/Linux) to visualize.
 
 ---
 
 ## Quick Start
 
 1. Open `demo-showcase.sql`
-2. Press `Cmd+Shift+L` (Mac) or `Ctrl+Shift+L` (Windows/Linux) to visualize
+2. Press `Cmd+K`, then `Q` (Mac) or `Ctrl+K`, then `Q` (Windows/Linux) to visualize
 3. Press `?` to see all keyboard shortcuts
 4. Try pressing `C` for column lineage, `E` to expand CTEs, `H` to change layout, `L` to toggle the legend, and `Cmd/Ctrl+Z` to undo layout actions
+5. `Cmd`-click a node (`Ctrl`-click on Windows/Linux) to jump to its SQL; a plain click only selects it
 
 ---
 
@@ -20,7 +21,7 @@ Interactive examples to explore SQL Crack features. Open any file and press `Cmd
 | **JOIN visualization** | `basic-joins.sql` | See different edge colors for INNER, LEFT, RIGHT joins |
 | **CTE expansion** | `basic-ctes.sql` | Double-click any CTE node to expand in floating panel |
 | **Nested CTEs** | `basic-ctes.sql` (Q7) | Click breadcrumbs to navigate between nesting levels |
-| **Column lineage** | `lineage-column-tracking.sql` | Press `C`, then click any output column to trace its path |
+| **Column lineage** | `lineage-column-tracking.sql` | Press `C`, then click an output column in the Column Lineage panel to trace its path |
 | **Window functions** | `basic-window-functions.sql` | Notice OVER clause details, PARTITION BY/ORDER BY badges |
 | **Aggregations** | `basic-aggregates.sql` | See GROUP BY nodes with COUNT/SUM/AVG badges |
 | **Subqueries** | `basic-subqueries.sql` | Double-click subquery nodes to expand |
@@ -35,10 +36,14 @@ Interactive examples to explore SQL Crack features. Open any file and press `Cmd
 | **Performance hints** | `quality-performance-hints.sql` | Check hints panel (bottom-left) for anti-patterns |
 | **Quality warnings** | `quality-code-warnings.sql` | Look for ⚠ warning badges on nodes |
 | **Write operations** | `dml-write-operations.sql` | See INSERT/UPDATE/DELETE/MERGE badges |
-| **UPSERT conflict handling** | `dml-write-operations.sql` (Q18-24) | ON CONFLICT, ON DUPLICATE KEY, INSERT OR REPLACE/IGNORE with conflict details on UPSERT nodes |
-| **MERGE (multi-dialect)** | `dml-write-operations.sql` (Q25-30) | Structured MERGE with source/target edges, WHEN branches, CTE/subquery sources |
+| **UPSERT conflict handling** | `dml-write-operations.sql` (Q20-26) | ON CONFLICT, ON DUPLICATE KEY, INSERT OR REPLACE/IGNORE with conflict details on UPSERT nodes |
+| **MERGE (multi-dialect)** | `dml-write-operations.sql` (Q27-32) | Structured MERGE with source/target edges, WHEN branches, CTE/subquery sources |
 | **Complex queries** | `complex-analytics-queries.sql` | Press `E` to expand all CTEs at once |
 | **Data pipelines** | `lineage-data-pipeline.sql` | Trace multi-stage ETL transformations |
+| **Databricks SQL** | `databricks-delta.sql` | Delta `MERGE`, `REPLACE WHERE`, time travel on the table node, `LEFT ANTI JOIN`, `LATERAL VIEW`, `OPTIMIZE`/`VACUUM` |
+| **Databricks pipelines** | `databricks-pipeline.sql` | Streaming tables and materialized views across bronze, silver and gold layers |
+| **DDL operations** | `ddl-warehouse-operations.sql` | ALTER, DROP, TRUNCATE and warehouse/external DDL |
+| **Dialect switch hints** | `dialect_choose.sql` | Visualize one block at a time and use the **Switch to &lt;dialect&gt;** hint action |
 
 ---
 
@@ -88,6 +93,8 @@ Use compare mode to diff the current query graph against a baseline query graph.
 | `Cmd/Ctrl+Shift+Z` | Redo layout change |
 | `[` / `]` | Previous/next query |
 | `Cmd/Ctrl+F` | Search nodes |
+| `Cmd/Ctrl+Click` | Jump to the clicked node's SQL |
+| `↑` / `↓` | Select the upstream / downstream node |
 | `?` | Show all shortcuts |
 
 ---
@@ -135,10 +142,27 @@ Use compare mode to diff the current query graph against a baseline query graph.
 | `quality-code-warnings.sql` | Unused CTEs, dead columns, duplicate subqueries |
 | `quality-performance-hints.sql` | Filter pushdown, non-sargable, leading wildcard |
 
-### Write Operations
+### Write Operations and DDL
 | File | What it demonstrates |
 |------|---------------------|
-| `dml-write-operations.sql` | INSERT, UPDATE, DELETE, MERGE, CTAS |
+| `dml-write-operations.sql` | INSERT, UPDATE, DELETE, MERGE, CTAS, UPSERT |
+| `ddl-warehouse-operations.sql` | ALTER, DROP, TRUNCATE and warehouse/external DDL |
+| `ddl-procedures-functions.sql` | CREATE FUNCTION/PROCEDURE and queries that call scalar and table-valued functions (MySQL) |
+
+### Dialect Examples
+| File | What it demonstrates |
+|------|---------------------|
+| `databricks-basic.sql` | Unity Catalog three-part and backtick identifiers |
+| `databricks-delta.sql` | Delta tables, MERGE, REPLACE WHERE, time travel, semi/anti joins, LATERAL VIEW, maintenance commands |
+| `databricks-pipeline.sql` | Lakeflow declarative pipeline: streaming tables and materialized views |
+| `oracle-simple.sql` | Basic Oracle syntax |
+| `oracle-complex.sql` | CONNECT BY hierarchies, complex joins and analytics |
+| `teradata-basic.sql` | Core Teradata syntax |
+| `teradata-advanced.sql` | Advanced Teradata patterns |
+| `teradata-ddl.sql` | Teradata DDL |
+| `postgres_complex.sql` | PostgreSQL CTEs with `AT TIME ZONE` |
+| `redshift.sql` | Redshift temporary tables (`#table`) built with CTAS |
+| `dialect_choose.sql` | Blocks that trigger the **Switch to &lt;dialect&gt;** hint |
 
 ### Analytics Examples
 | File | What it demonstrates |
@@ -152,6 +176,7 @@ Use compare mode to diff the current query graph against a baseline query graph.
 | `complex-analytics-queries.sql` | 5 enterprise queries with 4+ CTEs each |
 | `enterprise-complex-queries.sql` | Real-world reporting patterns |
 | `demo-showcase.sql` | Curated examples for quick demos |
+| `sample_queries/` | Seven short files for a guided tour: joins, complex queries, column lineage, hints, stats, dialects and CTEs |
 
 ### Schema Files
 | File | What it demonstrates |
@@ -168,7 +193,7 @@ Use compare mode to diff the current query graph against a baseline query graph.
 
 2. **Deep dive into CTEs**: Double-click a CTE node to expand it in a floating panel. You can pan/zoom independently inside the panel.
 
-3. **Trace column origins**: Press `C` to enable column lineage, then click any output column to highlight its complete path through joins and transformations.
+3. **Trace column origins**: Press `C` to open the Column Lineage panel, then click an output column to highlight its complete path through joins and transformations.
 
 4. **Compare layouts**: Use the toolbar layout picker or press `H` to cycle:
    - **Vertical** — Best for simple queries (top-to-bottom flow)
@@ -181,7 +206,7 @@ Use compare mode to diff the current query graph against a baseline query graph.
 
 6. **Drag clouds**: After pressing `E` to expand all CTEs, you can drag the cloud panels to reposition them. Arrows follow automatically.
 
-7. **Export for documentation**: Use the export dropdown (PNG, SVG, Mermaid, Copy Mermaid) to save diagrams for wikis, PRs, or presentations.
+7. **Export for documentation**: Use the export dropdown (PNG, SVG, PDF, Mermaid, or copy PNG/Mermaid to the clipboard) to save diagrams for wikis, PRs, or presentations.
 
 8. **Keyboard navigation**: Use `Tab` to focus nodes, `Arrow keys` to navigate, `Enter` to select. Great for accessibility or when mouse isn't available.
 
@@ -216,6 +241,6 @@ This shows how tables in `schema-*.sql` files are referenced by queries in other
 | Issue | Solution |
 |-------|----------|
 | Query shows "Parse error" | Try changing dialect in the dropdown (top-left). PostgreSQL is most permissive. |
-| Column lineage not working | Press `C` first, then click columns in the rightmost (SELECT) node. |
+| Column lineage not working | Press `C` first, then click a column in the Column Lineage panel. |
 | CTE won't expand | Make sure to double-click (not single-click). Some CTEs may be leaf nodes with no children. |
 | Graph looks cramped | Press `H` to try different layouts, or `F` for fullscreen. |
