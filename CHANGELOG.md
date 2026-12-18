@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- **Databricks `LATERAL VIEW` navigation**: Cmd/Ctrl+click on a `LATERAL VIEW` or `LATERAL VIEW OUTER` join node now jumps to its clause. These nodes had no source line, and in queries that mixed them with regular joins they took the next `JOIN`'s line, so the joins after them jumped to the wrong line or nowhere. Lateral views inside CTE bodies are covered too.
+
 ## [1.1.0] - 2026-12-17
 
 ### Added
