@@ -1,4 +1,8 @@
-import { stripSqlComments as stripSharedSqlComments, dialectSupportsBackslashEscapes } from '../../../shared/stringUtils';
+import {
+    stripSqlComments as stripSharedSqlComments,
+    dialectSupportsBackslashEscapes,
+    quotedStringAllowsBackslashEscapes,
+} from '../../../shared/stringUtils';
 import type { StripSqlCommentsOptions } from '../../../shared/stringUtils';
 import type { SqlDialect } from '../../types';
 import { dialectSupportsHashComments, getDollarQuoteDelimiterAt, isPostgresJsonPathOperatorAt, maskSqlCommentsPreservingPositions, tokenizeSqlIdentifiers } from '../../../shared';
@@ -1545,9 +1549,11 @@ export function withSqlDialectLexing<T>(dialect: SqlDialect, fn: () => T): T {
  */
 export function maskStringsAndComments(
     sql: string,
-    options: { hashComments?: boolean; bracketIdentifiers?: boolean } = {}
+    options: { hashComments?: boolean; bracketIdentifiers?: boolean; backslashEscapes?: boolean } = {}
 ): string {
     const hashComments = options.hashComments ?? defaultHashComments;
+    const backslashEscapes = options.backslashEscapes
+        ?? (currentLexingDialect ? dialectSupportsBackslashEscapes(currentLexingDialect) : false);
     const chars = sql.split('');
     let i = 0;
     while (i < chars.length) {
@@ -1610,9 +1616,16 @@ export function maskStringsAndComments(
             }
         }
         if (chars[i] === '\'') {
+            const escapesAllowed = quotedStringAllowsBackslashEscapes(sql, i, backslashEscapes);
             chars[i] = ' ';
             i++;
             while (i < chars.length) {
+                if (escapesAllowed && chars[i] === '\\' && i + 1 < chars.length) {
+                    chars[i] = ' ';
+                    chars[i + 1] = ' ';
+                    i += 2;
+                    continue;
+                }
                 if (chars[i] === '\'' && i + 1 < chars.length && chars[i + 1] === '\'') {
                     chars[i] = ' ';
                     chars[i + 1] = ' ';
@@ -1629,10 +1642,17 @@ export function maskStringsAndComments(
             }
             continue;
         }
-        if (chars[i] === '"' || (options.bracketIdentifiers && chars[i] === '[')) {
-            const quote = chars[i] === '[' ? ']' : '"';
+        if (chars[i] === '"' || chars[i] === '`' || (options.bracketIdentifiers && chars[i] === '[')) {
+            const quote = chars[i] === '[' ? ']' : chars[i];
+            const escapesAllowed = chars[i] !== '['
+                && quotedStringAllowsBackslashEscapes(sql, i, backslashEscapes);
             chars[i++] = ' ';
             while (i < chars.length) {
+                if (escapesAllowed && chars[i] === '\\' && i + 1 < chars.length) {
+                    chars[i++] = ' ';
+                    chars[i++] = ' ';
+                    continue;
+                }
                 const atClosingQuote = chars[i] === quote;
                 chars[i++] = ' ';
                 if (atClosingQuote) {

@@ -240,3 +240,26 @@ describe('astifySql dialect rewrites with semicolons and EXPLAIN', () => {
         expect(flow('EXPLAIN WITH c AS (SELECT id FROM src) INSERT INTO tgt SELECT id FROM c', 'TransactSQL')).toMatchObject({ reads: ['c', 'src'], writes: ['tgt'], partial: [false] });
     });
 });
+
+describe('backslash-escaped quotes in preprocessing masker', () => {
+    it.each<SqlDialect>(['MySQL', 'Snowflake', 'BigQuery', 'Databricks', 'Hive', 'Redshift', 'MariaDB'])(
+        'hoists nested CTEs cleanly after an escaped quote in %s',
+        dialect => {
+            const sql = "SELECT 'it\\'s' AS n, x.id FROM (WITH c AS (SELECT id FROM orders) SELECT id FROM c) x";
+            expect(flow(sql, dialect)).toMatchObject({ reads: ['c', 'orders'], writes: [], partial: [false] });
+            expect(workspace(sql, dialect)).toEqual(['orders']);
+        }
+    );
+
+    it('preserves Snowflake QUALIFY-bearing string literals containing escaped quotes', () => {
+        const sql = "SELECT 'it\\'s a QUALIFY test' AS note FROM orders";
+        expect(flow(sql, 'Snowflake')).toMatchObject({ reads: ['orders'], writes: [], partial: [false] });
+    });
+
+    it('keeps trailing backslashes as literal characters in PostgreSQL standard strings while honoring E-strings', () => {
+        const plain = "SELECT 'C:\\temp\\' AS path, x.id FROM (WITH c AS (SELECT id FROM orders) SELECT id FROM c) x";
+        expect(flow(plain, 'PostgreSQL')).toMatchObject({ reads: ['c', 'orders'], writes: [], partial: [false] });
+        const escaped = "SELECT E'it\\'s' AS n, x.id FROM (WITH c AS (SELECT id FROM orders) SELECT id FROM c) x";
+        expect(flow(escaped, 'PostgreSQL').reads).toEqual(['c', 'orders']);
+    });
+});
