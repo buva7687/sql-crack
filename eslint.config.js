@@ -3,6 +3,16 @@ const ts = require('@typescript-eslint/eslint-plugin');
 const globals = require('globals');
 const { defineConfig } = require('eslint/config');
 
+const localPlugin = {
+    rules: {
+        'no-wall-clock-timing': require('./scripts/eslint/noWallClockTiming'),
+        'no-inline-event-handlers': require('./scripts/eslint/noInlineEventHandlers'),
+        'no-posix-path-split': require('./scripts/eslint/noPosixPathSplit'),
+        'no-regex-comment-strip': require('./scripts/eslint/noRegexCommentStrip'),
+        'no-new-source-text-tests': require('./scripts/eslint/noNewSourceTextTests'),
+    },
+};
+
 module.exports = defineConfig(
     { ignores: ['out/**', 'dist/**', '**/*.d.ts'] },
     {
@@ -122,8 +132,21 @@ module.exports = defineConfig(
         },
     },
     {
+        files: ['src/**/*.ts'],
+        plugins: { local: localPlugin },
+        rules: {
+            'local/no-inline-event-handlers': 'error',
+            'local/no-posix-path-split': 'error',
+            'local/no-regex-comment-strip': 'error',
+        },
+    },
+    {
         files: ['tests/**/*.ts'],
         languageOptions: { globals: globals.jest },
+        plugins: { local: localPlugin },
+        rules: {
+            'local/no-new-source-text-tests': 'error',
+        },
     },
     {
         // Wall-clock budgets belong only in the perf gate (npm run test:perf);
@@ -136,7 +159,7 @@ module.exports = defineConfig(
             'tests/helpers/workBounds.ts',
             'tests/extension-host/**',
         ],
-        plugins: { local: { rules: { 'no-wall-clock-timing': require('./scripts/eslint/noWallClockTiming') } } },
+        plugins: { local: localPlugin },
         rules: {
             'local/no-wall-clock-timing': 'error',
         },
