@@ -21,6 +21,14 @@ export {
     getDollarQuotedTokenEnd
 } from './stringUtils';
 export type { StripSqlCommentsOptions } from './stringUtils';
+export {
+    ALL_CANONICAL_DIALECTS,
+    DEFAULT_AGNOSTIC_LEXING,
+    DIALECT_PROFILES,
+    getDialectLexingOptions,
+    getDialectProfile,
+} from './dialectProfile';
+export type { CanonicalDialect, DialectLexingProfile, DialectProfile } from './dialectProfile';
 export { astifySql, getDeclarationQuery, unwrapIdentifierValue } from './astUtils';
 export { isLambdaParameterRef } from './lambdaParameters';
 export { getQueryScopeOffsets, visitQueryScopes } from './queryScopes';

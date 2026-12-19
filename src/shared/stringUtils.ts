@@ -1,5 +1,7 @@
 // String utility functions
 
+import { DIALECT_PROFILES, type CanonicalDialect } from './dialectProfile';
+
 /**
  * Escape special regex characters in a string.
  * Use this when building dynamic RegExp patterns from user input or identifiers.
@@ -82,18 +84,9 @@ export function escapeForInlineScriptValue(value: unknown): string {
  * comments such as `#CONNECT BY ...` are still removed while `FROM #temp` and
  * `CREATE TABLE ##temp` remain intact.
  */
-/**
- * SQL dialects whose quoted strings treat `\` as an escape character. In the
- * others (PostgreSQL standard strings, SQL Server, Oracle, Teradata, ...)
- * `'\'` is a complete one-character literal.
- */
-const BACKSLASH_ESCAPE_DIALECTS: ReadonlySet<string> = new Set([
-    'MySQL', 'MariaDB', 'BigQuery', 'Snowflake', 'Hive', 'Redshift', 'Databricks',
-]);
-
 /** Whether `\` escapes the next character inside quoted strings in `dialect`. */
 export function dialectSupportsBackslashEscapes(dialect: string): boolean {
-    return BACKSLASH_ESCAPE_DIALECTS.has(dialect);
+    return Boolean(DIALECT_PROFILES[dialect as CanonicalDialect]?.lexing.backslashEscapes);
 }
 
 /**
@@ -108,12 +101,9 @@ export function quotedStringAllowsBackslashEscapes(
     return backslashEscapes || (sql[quoteOffset] === "'" && /[Ee]/.test(sql[quoteOffset - 1] || ''));
 }
 
-/** SQL dialects in which `#` starts a line comment. */
-const HASH_COMMENT_DIALECTS: ReadonlySet<string> = new Set(['MySQL', 'MariaDB', 'BigQuery']);
-
 /** Whether `#` starts a line comment in `dialect` (MySQL, MariaDB, BigQuery). */
 export function dialectSupportsHashComments(dialect: string): boolean {
-    return HASH_COMMENT_DIALECTS.has(dialect);
+    return Boolean(DIALECT_PROFILES[dialect as CanonicalDialect]?.lexing.hashComments);
 }
 
 /**

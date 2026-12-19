@@ -1,6 +1,6 @@
 import type { SqlDialect } from '../../types';
-import { maskStringsAndComments, stripSqlComments } from './preprocessing';
-import { getDollarQuoteDelimiterAt } from '../../../shared/stringUtils';
+import { maskStringsAndComments } from './preprocessing';
+import { DEFAULT_AGNOSTIC_LEXING, getDollarQuoteDelimiterAt, maskSqlCommentsPreservingPositions, stripSqlComments } from '../../../shared';
 
 export interface DialectDetectionResult {
     dialect: SqlDialect | null;
@@ -162,6 +162,10 @@ export function detectDialectSyntaxPatterns(sql: string): {
     hasSemiOrAntiJoin: boolean;
 } {
     const maskedSql = maskStringsAndComments(sql);
+    const identifierPreservingMaskedSql = maskSqlCommentsPreservingPositions(sql, {
+        ...DEFAULT_AGNOSTIC_LEXING,
+        maskStringLiterals: true,
+    });
     return {
         // Snowflake path syntax attaches ':' to the left-hand expression.
         // Allowing whitespace before ':' makes `SELECT :bind_name` look like
@@ -182,7 +186,7 @@ export function detectDialectSyntaxPatterns(sql: string): {
         hasPostgresAtTimeZone: /\bAT\s+TIME\s+ZONE\b/i.test(maskedSql),
         hasPostgresDollarQuotes: hasPostgresDollarQuoteLiteral(sql),
         hasPostgresJsonOperators: /#>|\?&|\?\|/.test(maskedSql),
-        hasMysqlBackticks: /`[\w-]+`/.test(maskedSql),
+        hasMysqlBackticks: /`[\w-]+`/.test(identifierPreservingMaskedSql),
         hasMysqlGroupByRollup: /GROUP BY.*WITH ROLLUP/i.test(maskedSql),
         hasMysqlDual: /FROM\s+DUAL/i.test(maskedSql),
         hasTSqlApply: /\b(CROSS|OUTER)\s+APPLY\b/i.test(maskedSql),

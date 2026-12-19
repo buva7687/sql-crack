@@ -23,7 +23,7 @@ describe('confirmed bug regression anchors from archive/multiple_bugs.txt', () =
 
     it('#4 scopes dead-column SQL matching to the owning CTE body', () => {
         const source = readSource('src/webview/parser/hints/advancedIssues.ts');
-        expect(source).toContain('const fullNormalizedSql = stripSqlComments(sql).replace');
+        expect(source).toContain('const fullNormalizedSql = stripSqlComments(sql, getDialectLexingOptions(context.dialect)).replace');
         expect(source).toContain("const ctePattern = new RegExp(`\\\\b${escapeRegex(cteName)}\\\\b\\\\s+as\\\\s*\\\\(`, 'i');");
         expect(source).toContain('let depth = 1;');
         expect(source).toContain('normalizedSql = fullNormalizedSql.substring(bodyStart, bodyEnd).trim();');
@@ -205,7 +205,7 @@ describe('resolved former PARTIAL issue regression anchors', () => {
 
     it('#N3 merge.ts buildStats masks string literals before running keyword regexes', () => {
         const source = readSource('src/webview/parser/statements/merge.ts');
-        expect(source).toContain('const cleaned = maskStringsAndComments(sql);');
+        expect(source).toContain('const cleaned = maskStringsAndComments(sql, dialect);');
         expect(source).not.toContain('const cleaned = stripSqlComments(sql);');
     });
 

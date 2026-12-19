@@ -1,10 +1,10 @@
 import { Parser } from 'node-sql-parser';
 import type { FlowEdge, FlowNode, ParseResult, QueryStats, SqlDialect } from '../../types';
 import type { ParserContext } from '../context';
-import { findMatchingParen, maskStringsAndComments, stripSqlComments } from '../dialects/preprocessing';
+import { findMatchingParen, maskStringsAndComments } from '../dialects/preprocessing';
 import { preprocessDatabricksSyntax } from '../dialects/databricks';
 import { getParserGrammar } from '../../../shared/dialect';
-import { blankPostgresOnly } from '../../../shared';
+import { blankPostgresOnly, getDialectLexingOptions, stripSqlComments } from '../../../shared';
 import { astifySql, prepareSqlAst } from '../astUtils';
 
 export type GenIdFn = (prefix: string) => string;
@@ -387,7 +387,7 @@ function tryParseTransactSqlDeleteOutput(args: TryParseCompatibleDeleteArgs): Pa
         return null;
     }
 
-    const commentStripped = stripSqlComments(sql).trim();
+    const commentStripped = stripSqlComments(sql, getDialectLexingOptions(context.dialect)).trim();
     if (!/^DELETE\b/i.test(commentStripped) || !/\bOUTPUT\b/i.test(commentStripped)) {
         return null;
     }
@@ -453,7 +453,7 @@ export function tryParseCompatibleDeleteStatement(args: TryParseCompatibleDelete
         return null;
     }
 
-    const commentStripped = stripSqlComments(blankPostgresOnly(sql)).trim();
+    const commentStripped = stripSqlComments(blankPostgresOnly(sql), getDialectLexingOptions('PostgreSQL')).trim();
     if (!/^DELETE\s+FROM\b/i.test(commentStripped) || !/\bUSING\b/i.test(commentStripped)) {
         return null;
     }

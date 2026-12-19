@@ -46,7 +46,10 @@ describe('WorkspacePanel lineage guards and config defaults', () => {
         await (WorkspacePanel.prototype as any).buildLineageGraph.call(context);
 
         expect(builders).toHaveLength(1);
-        expect((builders[0] as any).sqlLexRules).toEqual({ hashComments: false, backslashEscapes: false });
+        expect((builders[0] as any).lexingOptions).toEqual(expect.objectContaining({
+            hashComments: false,
+            backslashEscapes: false,
+        }));
     });
 
     it('does not warn that lineage is not ready when the panel closed during the build', async () => {

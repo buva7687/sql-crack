@@ -1,11 +1,11 @@
-import {
-    stripSqlComments as stripSharedSqlComments,
-    dialectSupportsBackslashEscapes,
-    quotedStringAllowsBackslashEscapes,
-} from '../../../shared/stringUtils';
 import type { StripSqlCommentsOptions } from '../../../shared/stringUtils';
 import type { SqlDialect } from '../../types';
-import { dialectSupportsHashComments, getDollarQuoteDelimiterAt, isPostgresJsonPathOperatorAt, maskSqlCommentsPreservingPositions, tokenizeSqlIdentifiers } from '../../../shared';
+import {
+    DEFAULT_AGNOSTIC_LEXING,
+    getDialectLexingOptions,
+    maskSqlCommentsPreservingPositions,
+    tokenizeSqlIdentifiers,
+} from '../../../shared';
 import { preprocessJinjaTemplates } from './jinjaPreprocessor';
 import { preprocessDatabricksSyntax } from './databricks';
 
@@ -51,8 +51,8 @@ function applyTextRewrites<T extends TextRewrite>(
     return parts.join('');
 }
 
-function stripAtTimeZoneClauses(sql: string): string | null {
-    const masked = maskStringsAndComments(sql);
+function stripAtTimeZoneClauses(sql: string, dialect: SqlDialect): string | null {
+    const masked = maskStringsAndComments(sql, dialect);
     const result = sql;
     const atTimeZoneRegex = /\bAT\s+TIME\s+ZONE\b/gi;
     let match: RegExpExecArray | null;
@@ -128,13 +128,13 @@ export function preprocessPostgresSyntax(sql: string, dialect: SqlDialect): stri
     let result = sql;
     let changed = false;
 
-    const strippedAtTimeZoneSql = stripAtTimeZoneClauses(result);
+    const strippedAtTimeZoneSql = stripAtTimeZoneClauses(result, dialect);
     if (strippedAtTimeZoneSql !== null) {
         result = strippedAtTimeZoneSql;
         changed = true;
     }
 
-    const masked = maskStringsAndComments(result);
+    const masked = maskStringsAndComments(result, dialect);
     let match: RegExpExecArray | null;
     const typePrefixRegex = /\b(timestamptz|timestamp|date|time|interval)\b/gi;
     const typePrefixMatches: { start: number; end: number }[] = [];
@@ -192,7 +192,7 @@ export function preprocessPostgresSyntax(sql: string, dialect: SqlDialect): stri
  * a plain `OPENJSON(...)` call which the parser handles as a normal table-valued function.
  */
 function stripOpenJsonWithClauses(sql: string): string | null {
-    const masked = maskStringsAndComments(sql, { hashComments: false, bracketIdentifiers: true });
+    const masked = maskStringsAndComments(sql, 'TransactSQL');
     const openjsonRegex = /\bOPENJSON\s*\(/gi;
     const firstCall = openjsonRegex.exec(masked);
     if (!firstCall) { return null; }
@@ -282,7 +282,7 @@ export function preprocessTransactSqlSyntax(sql: string, dialect: SqlDialect): s
     let result = sql;
     let changed = false;
 
-    const strippedAtTimeZoneSql = stripAtTimeZoneClauses(result);
+    const strippedAtTimeZoneSql = stripAtTimeZoneClauses(result, dialect);
     if (strippedAtTimeZoneSql !== null) {
         result = strippedAtTimeZoneSql;
         changed = true;
@@ -294,7 +294,7 @@ export function preprocessTransactSqlSyntax(sql: string, dialect: SqlDialect): s
         changed = true;
     }
 
-    const masked = maskStringsAndComments(result);
+    const masked = maskStringsAndComments(result, dialect);
     const tryCastRegex = /(^|[\s,(=+\-*/<>])TRY_CAST(?=\s*\()/gim;
     const tryCastRewrites: Array<{ start: number; end: number }> = [];
     let match: RegExpExecArray | null;
@@ -338,7 +338,7 @@ export function rewriteUnsupportedPostgresWindowFunctionsForCompatibility(
         return null;
     }
 
-    const masked = maskStringsAndComments(sql);
+    const masked = maskStringsAndComments(sql, dialect);
     const functionRegex = /\b(PERCENT_RANK|CUME_DIST|STDDEV_POP|STDDEV_SAMP|STDDEV|VARIANCE)\s*\(/gi;
     const rewrites: PostgresWindowCompatibilityRewrite[] = [];
     const textRewrites: Array<{ start: number; end: number; replacement: string }> = [];
@@ -431,7 +431,7 @@ function extractPostgresWindowCompatibilityAlias(sql: string, startPos: number):
 }
 
 function rewriteRedshiftSelectIntoStatement(sql: string): string | null {
-    const masked = maskStringsAndComments(sql);
+    const masked = maskStringsAndComments(sql, 'Redshift');
     const withIndex = findKeywordAtDepth0(masked, 'WITH', 0);
     const selectIndex = findKeywordAtDepth0(masked, 'SELECT', 0);
     if (selectIndex === -1) {
@@ -477,7 +477,7 @@ function stripRedshiftLateBindingViewClause(sql: string): string | null {
         return null;
     }
 
-    const masked = maskStringsAndComments(sql);
+    const masked = maskStringsAndComments(sql, 'Redshift');
     const clauseRegex = /\bWITH\s+NO\s+SCHEMA\s+BINDING\b/gi;
     const matches: Array<{ start: number; end: number }> = [];
     let match: RegExpExecArray | null;
@@ -498,7 +498,7 @@ function stripRedshiftCtasPhysicalOptions(sql: string): string | null {
         return null;
     }
 
-    const masked = maskStringsAndComments(sql);
+    const masked = maskStringsAndComments(sql, 'Redshift');
     const headerMatch = masked.match(/^\s*CREATE\s+(?:TEMP(?:ORARY)?\s+)?TABLE\s+(?:IF\s+NOT\s+EXISTS\s+)?[^\s(]+/i);
     if (!headerMatch) {
         return null;
@@ -545,7 +545,7 @@ export function preprocessRedshiftSyntax(sql: string, dialect: SqlDialect): stri
         return null;
     }
 
-    const masked = maskStringsAndComments(sql);
+    const masked = maskStringsAndComments(sql, dialect);
     let cursor = 0;
     let changed = false;
     let result = '';
@@ -591,7 +591,7 @@ export function preprocessHashTempTableIdentifiers(sql: string, dialect: SqlDial
         return null;
     }
 
-    const masked = maskStringsAndComments(sql);
+    const masked = maskStringsAndComments(sql, dialect);
     const matches: Array<{ start: number; end: number; value: string }> = [];
     const tempIdentifierRegex = /##?[A-Za-z0-9_]+/g;
     let match: RegExpExecArray | null;
@@ -639,7 +639,7 @@ export function preprocessRedshiftTypes(sql: string, dialect: SqlDialect): strin
         return null;
     }
 
-    const masked = maskStringsAndComments(sql);
+    const masked = maskStringsAndComments(sql, dialect);
     const isDdl = /^\s*(CREATE\s+(?:(?:TEMP(?:ORARY)?\s+)?TABLE|(?:EXTERNAL\s+)?TABLE)|ALTER\s+TABLE)\b/i.test(masked);
     if (!isDdl) {
         return null;
@@ -664,7 +664,7 @@ export function preprocessRedshiftTypes(sql: string, dialect: SqlDialect): strin
         if (rewrites.length > 0) {
             result = applyTextRewrites(result, rewrites, replacement.replacement);
             changed = true;
-            currentMasked = maskStringsAndComments(result);
+            currentMasked = maskStringsAndComments(result, dialect);
         }
     }
 
@@ -680,8 +680,8 @@ export function preprocessRedshiftTypes(sql: string, dialect: SqlDialect): strin
  *
  * Returns the transformed SQL or `null` if no rewriting was needed.
  */
-export function stripFilterClauses(sql: string): string | null {
-    const masked = maskStringsAndComments(sql);
+export function stripFilterClauses(sql: string, dialect?: SqlDialect): string | null {
+    const masked = maskStringsAndComments(sql, dialect);
     const filterRegex = /\bFILTER\s*\(/gi;
     const matches: Array<{ start: number; end: number }> = [];
     let match: RegExpExecArray | null;
@@ -731,10 +731,11 @@ export function preprocessOracleSyntax(sql: string, dialect: SqlDialect): string
 
     let result = sql;
     let changed = false;
+    const maskOracle = (value: string): string => maskStringsAndComments(value, 'Oracle');
 
     // 1. Remove (+) outer join operators found in SQL structure, preserving
     // identical text inside string literals and comments.
-    const outerJoinMasked = maskStringsAndComments(result);
+    const outerJoinMasked = maskOracle(result);
     const outerJoinRegex = /\(\+\)/g;
     const outerJoinRewrites: Array<{ start: number; end: number }> = [];
     let outerJoinMatch: RegExpExecArray | null;
@@ -750,7 +751,7 @@ export function preprocessOracleSyntax(sql: string, dialect: SqlDialect): string
     }
 
     // 2. Rewrite MINUS → EXCEPT (Oracle's MINUS is standard SQL EXCEPT)
-    const masked = maskStringsAndComments(result);
+    const masked = maskOracle(result);
     const minusRegex = /\bMINUS\b/gi;
     const minusRewrites: Array<{ start: number; end: number }> = [];
     let match: RegExpExecArray | null;
@@ -765,7 +766,7 @@ export function preprocessOracleSyntax(sql: string, dialect: SqlDialect): string
     // 3. Strip START WITH, CONNECT BY, and ORDER SIBLINGS BY clauses
     //    These are Oracle hierarchical query clauses unsupported by the proxy parser.
     //    We find each keyword in the masked SQL and scan forward to the clause boundary.
-    const masked2 = changed ? maskStringsAndComments(result) : masked;
+    const masked2 = changed ? maskOracle(result) : masked;
     const hierarchicalKeywords = /\b(START\s+WITH|CONNECT\s+BY|ORDER\s+SIBLINGS\s+BY)\b/gi;
     const hierarchicalRewrites: Array<{ start: number; end: number }> = [];
     while ((match = hierarchicalKeywords.exec(masked2)) !== null) {
@@ -788,7 +789,7 @@ export function preprocessOracleSyntax(sql: string, dialect: SqlDialect): string
 
     // 4. Strip PIVOT(...) and UNPIVOT(...) clauses
     //    Uses balanced-paren scanner to handle nested aggregates and subqueries.
-    let masked3 = changed ? maskStringsAndComments(result) : masked2;
+    let masked3 = changed ? maskOracle(result) : masked2;
     const pivotRegex = /\b(UN)?PIVOT\s*\(/gi;
     const pivotRewrites: Array<{ start: number; end: number }> = [];
     while ((match = pivotRegex.exec(masked3)) !== null) {
@@ -805,7 +806,7 @@ export function preprocessOracleSyntax(sql: string, dialect: SqlDialect): string
     }
 
     // 5. Strip AS OF SCN/TIMESTAMP (flashback) clauses
-    masked3 = changed ? maskStringsAndComments(result) : masked3;
+    masked3 = changed ? maskOracle(result) : masked3;
     const flashbackRegex = /\bAS\s+OF\s+(SCN|TIMESTAMP)\b/gi;
     const flashbackRewrites: Array<{ start: number; end: number }> = [];
     while ((match = flashbackRegex.exec(masked3)) !== null) {
@@ -819,7 +820,7 @@ export function preprocessOracleSyntax(sql: string, dialect: SqlDialect): string
     }
 
     // 6. Strip MODEL clause (DIMENSION BY / MEASURES / RULES)
-    masked3 = changed ? maskStringsAndComments(result) : masked3;
+    masked3 = changed ? maskOracle(result) : masked3;
     const modelRegex = /\bMODEL\b/gi;
     while ((match = modelRegex.exec(masked3)) !== null) {
         // Verify it's followed by MODEL sub-keywords (not just any "MODEL" identifier)
@@ -832,14 +833,14 @@ export function preprocessOracleSyntax(sql: string, dialect: SqlDialect): string
         result = result.substring(0, start) + ' '.repeat(end - start) + result.substring(end);
         changed = true;
         // Re-mask after each model strip since positions changed
-        masked3 = maskStringsAndComments(result);
+        masked3 = maskOracle(result);
         modelRegex.lastIndex = 0;
         break; // restart scan in case of multiple MODEL clauses (rare)
     }
 
     // 7. Strip RETURNING ... INTO :var1, :var2 (keep RETURNING columns, strip INTO onwards)
     //    Use [^;]+ to avoid crossing statement boundaries.
-    masked3 = changed ? maskStringsAndComments(result) : masked3;
+    masked3 = changed ? maskOracle(result) : masked3;
     const returningIntoRegex = /\bRETURNING\b[^;]+?\bINTO\b/gi;
     const returningIntoRewrites: Array<{ start: number; end: number }> = [];
     while ((match = returningIntoRegex.exec(masked3)) !== null) {
@@ -877,7 +878,7 @@ export function preprocessOracleSyntax(sql: string, dialect: SqlDialect): string
     //    - CREATE TABLE t (...) LOB (c) STORE AS (...)
     //    If this is CTAS-like tail (`... AS SELECT ...`), preserve the AS SELECT payload and
     //    only strip the prefix options before AS.
-    masked3 = changed ? maskStringsAndComments(result) : masked3;
+    masked3 = changed ? maskOracle(result) : masked3;
     const createTableRegex = /\bCREATE\s+(?:GLOBAL\s+TEMPORARY\s+)?TABLE\s+\S+/gi;
     const physicalOptionRewrites: Array<{ start: number; end: number }> = [];
     while ((match = createTableRegex.exec(masked3)) !== null) {
@@ -931,12 +932,12 @@ export function preprocessOracleSyntax(sql: string, dialect: SqlDialect): string
     if (physicalOptionRewrites.length > 0) {
         result = applyTextRewrites(result, physicalOptionRewrites, rewrite => ' '.repeat(rewrite.end - rewrite.start));
         changed = true;
-        masked3 = maskStringsAndComments(result);
+        masked3 = maskOracle(result);
     }
 
     // 10. Rewrite Oracle-specific DDL data types to PostgreSQL-compatible ones
     //    so CREATE/ALTER TABLE statements parse via the PostgreSQL proxy.
-    masked3 = changed ? maskStringsAndComments(result) : masked3;
+    masked3 = changed ? maskOracle(result) : masked3;
     const isOracleTableDdl = /^\s*(CREATE\s+(?:GLOBAL\s+TEMPORARY\s+)?TABLE|ALTER\s+TABLE)\b/i.test(masked3);
     if (isOracleTableDdl) {
         const sizedRawRegex = /\bRAW\s*\(\s*\d+\s*\)/gi;
@@ -947,7 +948,7 @@ export function preprocessOracleSyntax(sql: string, dialect: SqlDialect): string
         if (sizedRawRewrites.length > 0) {
             result = applyTextRewrites(result, sizedRawRewrites, 'BYTEA');
             changed = true;
-            masked3 = maskStringsAndComments(result);
+            masked3 = maskOracle(result);
         }
 
         const typeReplacements: Array<{ pattern: RegExp; replacement: string }> = [
@@ -968,7 +969,7 @@ export function preprocessOracleSyntax(sql: string, dialect: SqlDialect): string
             if (rewrites.length > 0) {
                 result = applyTextRewrites(result, rewrites, replacement.replacement);
                 changed = true;
-                masked3 = maskStringsAndComments(result);
+                masked3 = maskOracle(result);
             }
         }
     }
@@ -977,7 +978,7 @@ export function preprocessOracleSyntax(sql: string, dialect: SqlDialect): string
 }
 
 function stripOracleCastFormatArguments(sql: string): string | null {
-    const masked = maskStringsAndComments(sql);
+    const masked = maskStringsAndComments(sql, 'Oracle');
     const castRegex = /\bCAST\s*\(/gi;
     const castRewrites: Array<{ start: number; end: number }> = [];
     let match: RegExpExecArray | null;
@@ -990,7 +991,7 @@ function stripOracleCastFormatArguments(sql: string): string | null {
         }
 
         const innerStart = openParenPos + 1;
-        const innerMasked = maskStringsAndComments(sql.substring(innerStart, closePos));
+        const innerMasked = maskStringsAndComments(sql.substring(innerStart, closePos), 'Oracle');
         const asPosRel = findKeywordAtDepth0(innerMasked, 'AS', 0);
         if (asPosRel === -1) {
             continue;
@@ -1168,8 +1169,8 @@ function findModelClauseEnd(masked: string, pos: number): number {
  * Rewrite GROUPING SETS clauses into a flat GROUP BY column list so the parser
  * can continue when GROUPING SETS syntax is unsupported.
  */
-export function rewriteGroupingSets(sql: string): string | null {
-    const masked = maskStringsAndComments(sql);
+export function rewriteGroupingSets(sql: string, dialect?: SqlDialect): string | null {
+    const masked = maskStringsAndComments(sql, dialect);
     const groupByRegex = /\bGROUP\s+BY\b/gi;
     const rewrites: Array<{ start: number; end: number; replacement: string }> = [];
 
@@ -1209,7 +1210,7 @@ export function collapseSnowflakePaths(sql: string, dialect: SqlDialect): string
         return null;
     }
 
-    const masked = maskStringsAndComments(sql);
+    const masked = maskStringsAndComments(sql, dialect);
     const deepPathRegex = /\b([A-Za-z0-9_][\w$]*)((?::(?!:)[A-Za-z0-9_][\w$]*){3,})/g;
     const rewrites: Array<{ start: number; end: number; replacement: string }> = [];
 
@@ -1251,21 +1252,21 @@ export function collapseSnowflakePaths(sql: string, dialect: SqlDialect): string
  *
  * Returns the transformed SQL or `null` if no hoisting was needed.
  */
-export function hoistNestedCtes(sql: string): string | null {
-    if (getUnsafeNestedCteReason(sql)) {return null;}
-    const masked = maskStringsAndComments(sql);
+export function hoistNestedCtes(sql: string, dialect?: SqlDialect): string | null {
+    if (getUnsafeNestedCteReason(sql, dialect)) {return null;}
+    const masked = maskStringsAndComments(sql, dialect);
 
     let current = sql;
     let currentMasked = masked;
     let hoisted = false;
 
     for (let iteration = 0; iteration < 20; iteration++) {
-        const result = hoistOneNestedCte(current, currentMasked);
+        const result = hoistOneNestedCte(current, currentMasked, dialect);
         if (!result) {
             break;
         }
         current = result;
-        currentMasked = maskStringsAndComments(current);
+        currentMasked = maskStringsAndComments(current, dialect);
         hoisted = true;
     }
 
@@ -1273,8 +1274,8 @@ export function hoistNestedCtes(sql: string): string | null {
 }
 
 /** Decline hoists whose promoted names could change a binding outside their scope. */
-export function getUnsafeNestedCteReason(sql: string): string | null {
-    const masked = maskStringsAndComments(sql);
+export function getUnsafeNestedCteReason(sql: string, dialect?: SqlDialect): string | null {
+    const masked = maskStringsAndComments(sql, dialect);
     if (!/\(\s*WITH\b/i.test(masked)) {return null;}
     const declarations: Array<{ name: string; start: number; end: number; nested: boolean }> = [];
     const withPattern = /\bWITH\b/gi;
@@ -1521,153 +1522,21 @@ function isBoundaryChar(ch: string | undefined): boolean {
 }
 
 /**
- * Whether `#` starts a line comment when a masker call does not say. Parsing
- * and preprocessing run synchronously, so `withSqlDialectLexing()` scopes this
- * to the dialect being parsed (PostgreSQL `#` is XOR, not a comment) without
- * threading the dialect through every helper. Dialect-agnostic callers such as
- * detection keep the permissive default.
- */
-let defaultHashComments = true;
-let currentLexingDialect: SqlDialect | undefined;
-
-/** Run `fn` with `#`-comment masking set for `dialect`, restoring the previous rule. */
-export function withSqlDialectLexing<T>(dialect: SqlDialect, fn: () => T): T {
-    const previous = defaultHashComments;
-    const previousDialect = currentLexingDialect;
-    currentLexingDialect = dialect;
-    defaultHashComments = dialectSupportsHashComments(dialect);
-    try {
-        return fn();
-    } finally {
-        defaultHashComments = previous;
-        currentLexingDialect = previousDialect;
-    }
-}
-
-/**
- * Replace string literals and comments with spaces (preserving length/positions).
+ * Replace string literals, quoted identifiers, and comments with spaces while
+ * preserving character positions. Lexing rules come from `DialectProfile` when
+ * a dialect is passed, or from `DEFAULT_AGNOSTIC_LEXING` otherwise.
  */
 export function maskStringsAndComments(
     sql: string,
-    options: { hashComments?: boolean; bracketIdentifiers?: boolean; backslashEscapes?: boolean } = {}
+    optionsOrDialect?: StripSqlCommentsOptions | string
 ): string {
-    const hashComments = options.hashComments ?? defaultHashComments;
-    const backslashEscapes = options.backslashEscapes
-        ?? (currentLexingDialect ? dialectSupportsBackslashEscapes(currentLexingDialect) : false);
-    const chars = sql.split('');
-    let i = 0;
-    while (i < chars.length) {
-        if (chars[i] === '/' && i + 1 < chars.length && chars[i + 1] === '*') {
-            chars[i] = ' ';
-            chars[i + 1] = ' ';
-            i += 2;
-            let depth = 1;
-            while (i < chars.length && depth > 0) {
-                if (chars[i] === '/' && i + 1 < chars.length && chars[i + 1] === '*') {
-                    chars[i] = ' ';
-                    chars[i + 1] = ' ';
-                    depth++;
-                    i += 2;
-                    continue;
-                }
-                if (chars[i] === '*' && i + 1 < chars.length && chars[i + 1] === '/') {
-                    chars[i] = ' ';
-                    chars[i + 1] = ' ';
-                    depth--;
-                    i += 2;
-                    continue;
-                }
-                chars[i] = ' ';
-                i++;
-            }
-            continue;
-        }
-        if (chars[i] === '-' && i + 1 < chars.length && chars[i + 1] === '-') {
-            while (i < chars.length && chars[i] !== '\n') {
-                chars[i] = ' ';
-                i++;
-            }
-            continue;
-        }
-        if (chars[i] === '#' && hashComments && !isPostgresJsonPathOperatorAt(sql, i)) {
-            const next = i + 1 < chars.length ? chars[i + 1] : '';
-            const afterDoubleHash = i + 2 < chars.length ? chars[i + 2] : '';
-            const isTempIdentifier =
-                /[a-zA-Z0-9_]/.test(next)
-                || (next === '#' && /[a-zA-Z0-9_]/.test(afterDoubleHash));
-            if (!isTempIdentifier) {
-                while (i < chars.length && chars[i] !== '\n') {
-                    chars[i] = ' ';
-                    i++;
-                }
-                continue;
-            }
-        }
-        if (chars[i] === '$') {
-            const delimiter = getDollarQuoteDelimiterAt(sql, i);
-            if (delimiter) {
-                const closePos = sql.indexOf(delimiter, i + delimiter.length);
-                const end = closePos === -1 ? chars.length : closePos + delimiter.length;
-                while (i < end) {
-                    chars[i] = ' ';
-                    i++;
-                }
-                continue;
-            }
-        }
-        if (chars[i] === '\'') {
-            const escapesAllowed = quotedStringAllowsBackslashEscapes(sql, i, backslashEscapes);
-            chars[i] = ' ';
-            i++;
-            while (i < chars.length) {
-                if (escapesAllowed && chars[i] === '\\' && i + 1 < chars.length) {
-                    chars[i] = ' ';
-                    chars[i + 1] = ' ';
-                    i += 2;
-                    continue;
-                }
-                if (chars[i] === '\'' && i + 1 < chars.length && chars[i + 1] === '\'') {
-                    chars[i] = ' ';
-                    chars[i + 1] = ' ';
-                    i += 2;
-                    continue;
-                }
-                if (chars[i] === '\'') {
-                    chars[i] = ' ';
-                    i++;
-                    break;
-                }
-                chars[i] = ' ';
-                i++;
-            }
-            continue;
-        }
-        if (chars[i] === '"' || chars[i] === '`' || (options.bracketIdentifiers && chars[i] === '[')) {
-            const quote = chars[i] === '[' ? ']' : chars[i];
-            const escapesAllowed = chars[i] !== '['
-                && quotedStringAllowsBackslashEscapes(sql, i, backslashEscapes);
-            chars[i++] = ' ';
-            while (i < chars.length) {
-                if (escapesAllowed && chars[i] === '\\' && i + 1 < chars.length) {
-                    chars[i++] = ' ';
-                    chars[i++] = ' ';
-                    continue;
-                }
-                const atClosingQuote = chars[i] === quote;
-                chars[i++] = ' ';
-                if (atClosingQuote) {
-                    if (chars[i] !== quote) { break; }
-                    chars[i++] = ' ';
-                }
-            }
-            continue;
-        }
-        i++;
-    }
-    return chars.join('');
+    const lexing = typeof optionsOrDialect === 'string'
+        ? getDialectLexingOptions(optionsOrDialect)
+        : { ...DEFAULT_AGNOSTIC_LEXING, ...optionsOrDialect };
+    return maskSqlCommentsPreservingPositions(sql, { ...lexing, maskQuotedText: true });
 }
 
-function hoistOneNestedCte(sql: string, masked: string): string | null {
+function hoistOneNestedCte(sql: string, masked: string, dialect?: SqlDialect): string | null {
     const parenWithRegex = /\(\s*WITH\b/gi;
     let match: RegExpExecArray | null;
 
@@ -1699,7 +1568,7 @@ function hoistOneNestedCte(sql: string, masked: string): string | null {
 
         let newSql: string;
         if (topLevelWithMatch) {
-            const rewrittenMasked = maskStringsAndComments(rewrittenSubquery);
+            const rewrittenMasked = maskStringsAndComments(rewrittenSubquery, dialect);
             const mergePoint = findTopLevelCteEnd(rewrittenSubquery, rewrittenMasked);
             if (mergePoint === -1) {
                 continue;
@@ -1976,7 +1845,7 @@ export function preprocessSnowflakeSyntax(sql: string, dialect: SqlDialect): str
     let changed = false;
 
     // 1. Strip QUALIFY clauses
-    const qualifyResult = stripQualifyClauses(result);
+    const qualifyResult = stripQualifyClauses(result, dialect);
     if (qualifyResult !== null) {
         result = qualifyResult;
         changed = true;
@@ -2006,8 +1875,8 @@ export function preprocessSnowflakeSyntax(sql: string, dialect: SqlDialect): str
     return changed ? result : null;
 }
 
-function stripQualifyClauses(sql: string): string | null {
-    const masked = maskStringsAndComments(sql);
+function stripQualifyClauses(sql: string, dialect: SqlDialect): string | null {
+    const masked = maskStringsAndComments(sql, dialect);
     const qualifyRegex = /\bQUALIFY\b/gi;
     const ranges: { start: number; end: number }[] = [];
 
@@ -2077,7 +1946,7 @@ function rewriteIffExpressions(sql: string): string | null {
 
     // Iteratively rewrite IFF from innermost to outermost
     for (let iteration = 0; iteration < 50; iteration++) {
-        const masked = maskStringsAndComments(result);
+        const masked = maskStringsAndComments(result, 'Snowflake');
         const iffRegex = /\bIFF\s*\(/gi;
         const match = iffRegex.exec(masked);
         if (!match) { break; }
@@ -2142,7 +2011,7 @@ function splitTopLevelArgs(sql: string, openParenPos: number): string[] | null {
 }
 
 function removeTrailingCommas(sql: string): string | null {
-    const masked = maskStringsAndComments(sql);
+    const masked = maskStringsAndComments(sql, 'Snowflake');
     const trailingCommaRegex = /,(\s*)(FROM|WHERE)\b/gi;
     const ranges: { start: number; end: number }[] = [];
 
@@ -2160,7 +2029,7 @@ function removeTrailingCommas(sql: string): string | null {
 }
 
 function stripDoubleColonCasts(sql: string): string | null {
-    const masked = maskStringsAndComments(sql);
+    const masked = maskStringsAndComments(sql, 'Snowflake');
     // Match ::TYPE where TYPE is an identifier (possibly with parens for precision)
     const castRegex = /::[A-Za-z_]\w*(?:\s*\([^)]*\))?/g;
     const ranges: { start: number; end: number }[] = [];
@@ -2220,15 +2089,16 @@ export function preprocessTeradataSyntax(sql: string, dialect: SqlDialect): stri
 
     let result = sql;
     let changed = false;
+    const maskTeradata = (value: string): string => maskStringsAndComments(value, 'Teradata');
 
     // 1. Rewrite REPLACE VIEW → CREATE OR REPLACE VIEW (Teradata shorthand)
     //    (must run before SEL rewrite so "REPLACE VIEW v AS SEL" becomes
     //     "CREATE OR REPLACE VIEW v AS SEL" then SEL→SELECT)
-    let masked = maskStringsAndComments(result);
+    let masked = maskTeradata(result);
     let match: RegExpExecArray | null;
 
     // 1b. Rewrite REPLACE VIEW → CREATE OR REPLACE VIEW (Teradata shorthand)
-    masked = changed ? maskStringsAndComments(result) : masked;
+    masked = changed ? maskTeradata(result) : masked;
     const replaceViewRegex = /\bREPLACE\s+(VIEW|MACRO|PROCEDURE|FUNCTION)\b/gi;
     const replaceViewRewrites: Array<{ start: number; end: number; replacement: string }> = [];
     while ((match = replaceViewRegex.exec(masked)) !== null) {
@@ -2248,7 +2118,7 @@ export function preprocessTeradataSyntax(sql: string, dialect: SqlDialect): stri
 
     // 2. Strip LOCKING ROW/TABLE/DATABASE/VIEW [<object>] FOR ACCESS/READ/WRITE/EXCLUSIVE
     //    Object name is optional: LOCKING ROW FOR ACCESS, LOCKING TABLE customers FOR ACCESS
-    masked = changed ? maskStringsAndComments(result) : masked;
+    masked = changed ? maskTeradata(result) : masked;
     const lockingRegex = /\bLOCKING\s+(?:ROW|TABLE|DATABASE|VIEW)(?:\s+\S+)?\s+FOR\s+(?:ACCESS|READ|WRITE|EXCLUSIVE)\b/gi;
     const lockingRewrites: Array<{ start: number; end: number }> = [];
     while ((match = lockingRegex.exec(masked)) !== null) {
@@ -2261,7 +2131,7 @@ export function preprocessTeradataSyntax(sql: string, dialect: SqlDialect): stri
 
     // 2b. Rewrite SEL → SELECT (runs AFTER LOCKING stripping and REPLACE VIEW rewrite
     //     so that "LOCKING ROW FOR ACCESS\nSEL ..." and "REPLACE VIEW v AS\nSEL ..." work)
-    masked = changed ? maskStringsAndComments(result) : masked;
+    masked = changed ? maskTeradata(result) : masked;
     const selRegex = /\bSEL\b/gim;
     const selRewrites: Array<{ start: number; end: number }> = [];
     while ((match = selRegex.exec(masked)) !== null) {
@@ -2291,7 +2161,7 @@ export function preprocessTeradataSyntax(sql: string, dialect: SqlDialect): stri
     // 3 & 4. Strip VOLATILE, MULTISET, SET from CREATE statements
     //    "CREATE VOLATILE MULTISET TABLE" → "CREATE TABLE"
     //    "CREATE SET TABLE" → "CREATE TABLE"
-    masked = changed ? maskStringsAndComments(result) : masked;
+    masked = changed ? maskTeradata(result) : masked;
     const createTableRegex = /\bCREATE\s+((?:(?:VOLATILE|GLOBAL\s+TEMPORARY|MULTISET|SET)\s+)*)(TABLE)\b/gi;
     const createRewrites: Array<{ start: number; end: number; replacement: string }> = [];
     while ((match = createTableRegex.exec(masked)) !== null) {
@@ -2309,7 +2179,7 @@ export function preprocessTeradataSyntax(sql: string, dialect: SqlDialect): stri
     }
 
     // 5. Strip PRIMARY INDEX (...) / UNIQUE PRIMARY INDEX (...) / INDEX (...) at end of DDL
-    masked = changed ? maskStringsAndComments(result) : masked;
+    masked = changed ? maskTeradata(result) : masked;
     const primaryIndexRegex = /\b(?:UNIQUE\s+)?PRIMARY\s+INDEX\s*\(/gi;
     const indexRewrites: Array<{ start: number; end: number }> = [];
     while ((match = primaryIndexRegex.exec(masked)) !== null) {
@@ -2337,7 +2207,7 @@ export function preprocessTeradataSyntax(sql: string, dialect: SqlDialect): stri
     }
 
     // 6. Strip ON COMMIT PRESERVE ROWS / ON COMMIT DELETE ROWS
-    masked = changed ? maskStringsAndComments(result) : masked;
+    masked = changed ? maskTeradata(result) : masked;
     const onCommitRegex = /\bON\s+COMMIT\s+(?:PRESERVE|DELETE)\s+ROWS\b/gi;
     const onCommitRewrites: Array<{ start: number; end: number }> = [];
     while ((match = onCommitRegex.exec(masked)) !== null) {
@@ -2349,7 +2219,7 @@ export function preprocessTeradataSyntax(sql: string, dialect: SqlDialect): stri
     }
 
     // 7. Strip SAMPLE n / SAMPLE .fraction (possibly with multiple fractions: SAMPLE .1, .2, .3)
-    masked = changed ? maskStringsAndComments(result) : masked;
+    masked = changed ? maskTeradata(result) : masked;
     const sampleRegex = /\bSAMPLE\s+(\d+|\.\d+)(\s*,\s*(\.\d+|\d+))*/gi;
     const sampleRewrites: Array<{ start: number; end: number }> = [];
     while ((match = sampleRegex.exec(masked)) !== null) {
@@ -2361,7 +2231,7 @@ export function preprocessTeradataSyntax(sql: string, dialect: SqlDialect): stri
     }
 
     // 7b. Strip TOP n after SELECT (MySQL proxy doesn't support TOP)
-    masked = changed ? maskStringsAndComments(result) : masked;
+    masked = changed ? maskTeradata(result) : masked;
     const topRegex = /\b(SELECT\s+)(TOP\s+\d+\s+)/gi;
     const topRewrites: Array<{ start: number; end: number }> = [];
     while ((match = topRegex.exec(masked)) !== null) {
@@ -2375,7 +2245,7 @@ export function preprocessTeradataSyntax(sql: string, dialect: SqlDialect): stri
     }
 
     // 8. Strip NORMALIZE / NORMALIZE ON MEETS OR OVERLAPS after SELECT
-    masked = changed ? maskStringsAndComments(result) : masked;
+    masked = changed ? maskTeradata(result) : masked;
     const normalizeRegex = /\b(SELECT\s+)(NORMALIZE(?:\s+ON\s+MEETS\s+OR\s+OVERLAPS)?)\s+/gi;
     const normalizeRewrites: Array<{ start: number; end: number; replacement: string }> = [];
     while ((match = normalizeRegex.exec(masked)) !== null) {
@@ -2390,7 +2260,7 @@ export function preprocessTeradataSyntax(sql: string, dialect: SqlDialect): stri
     }
 
     // 9. Strip WITH DATA / WITH NO DATA from CTAS
-    masked = changed ? maskStringsAndComments(result) : masked;
+    masked = changed ? maskTeradata(result) : masked;
     const withDataRegex = /\bWITH\s+(?:NO\s+)?DATA\b/gi;
     const withDataRewrites: Array<{ start: number; end: number }> = [];
     while ((match = withDataRegex.exec(masked)) !== null) {
@@ -2407,7 +2277,7 @@ export function preprocessTeradataSyntax(sql: string, dialect: SqlDialect): stri
     }
 
     // 10. Strip QUALIFY clauses (reuse existing logic from Snowflake)
-    const qualifyResult = stripQualifyClauses(result);
+    const qualifyResult = stripQualifyClauses(result, 'Teradata');
     if (qualifyResult !== null) {
         result = qualifyResult;
         changed = true;
@@ -2415,7 +2285,7 @@ export function preprocessTeradataSyntax(sql: string, dialect: SqlDialect): stri
 
     // 11. Rewrite UPDATE t FROM s SET ... WHERE ... → UPDATE t, s SET ... WHERE ...
     //     Teradata puts FROM before SET; MySQL supports comma-join UPDATE syntax.
-    masked = changed ? maskStringsAndComments(result) : masked;
+    masked = changed ? maskTeradata(result) : masked;
     const updateFromRegex = /\bUPDATE\s+(\S+(?:\s+\S+)?)\s+FROM\s+/gi;
     while ((match = updateFromRegex.exec(masked)) !== null) {
         // Find the SET keyword after FROM
@@ -2437,7 +2307,7 @@ export function preprocessTeradataSyntax(sql: string, dialect: SqlDialect): stri
 
     // 12. Strip WITHIN GROUP (...) from ordered-set aggregate functions
     //     PERCENTILE_CONT(0.5) WITHIN GROUP (ORDER BY salary) → PERCENTILE_CONT(0.5)
-    masked = changed ? maskStringsAndComments(result) : masked;
+    masked = changed ? maskTeradata(result) : masked;
     const withinGroupRegex = /\bWITHIN\s+GROUP\s*\(/gi;
     const withinGroupRewrites: Array<{ start: number; end: number }> = [];
     while ((match = withinGroupRegex.exec(masked)) !== null) {
@@ -2453,7 +2323,7 @@ export function preprocessTeradataSyntax(sql: string, dialect: SqlDialect): stri
 
     // 13. Strip RANGE BETWEEN INTERVAL '...' in window frames (MySQL doesn't support INTERVAL in frames)
     //     Replace with ROWS BETWEEN equivalent or just strip the problematic frame
-    masked = changed ? maskStringsAndComments(result) : masked;
+    masked = changed ? maskTeradata(result) : masked;
     const rangeIntervalRegex = /\bRANGE\s+BETWEEN\s+INTERVAL\b/gi;
     while ((match = rangeIntervalRegex.exec(masked)) !== null) {
         // Find the end of the window frame clause (AND CURRENT ROW, AND ... FOLLOWING, etc.)
@@ -2461,14 +2331,14 @@ export function preprocessTeradataSyntax(sql: string, dialect: SqlDialect): stri
         // Replace with ROWS BETWEEN UNBOUNDED PRECEDING AND CURRENT ROW as safe fallback
         const replacement = 'ROWS BETWEEN UNBOUNDED PRECEDING AND CURRENT ROW';
         result = result.substring(0, match.index) + replacement + result.substring(frameEnd);
-        masked = maskStringsAndComments(result);
+        masked = maskTeradata(result);
         changed = true;
         break; // Re-scan after replacement
     }
 
     // 14. Rewrite bare DATE keyword (not DATE(...) or DATE '...') to CURRENT_DATE
     //     In Teradata, DATE alone means CURRENT_DATE
-    masked = changed ? maskStringsAndComments(result) : masked;
+    masked = changed ? maskTeradata(result) : masked;
     const bareDateRegex = /\bDATE\b/gi;
     const bareDateRewrites: Array<{ start: number; end: number }> = [];
     while ((match = bareDateRegex.exec(masked)) !== null) {
@@ -2496,7 +2366,7 @@ export function preprocessTeradataSyntax(sql: string, dialect: SqlDialect): stri
     }
 
     // 15. Strip WHEN MATCHED AND <condition> → WHEN MATCHED (conditional MERGE not supported by MySQL)
-    masked = changed ? maskStringsAndComments(result) : masked;
+    masked = changed ? maskTeradata(result) : masked;
     const whenMatchedAndRegex = /\bWHEN\s+MATCHED\s+AND\b/gi;
     const whenMatchedRewrites: Array<{ start: number; end: number }> = [];
     while ((match = whenMatchedAndRegex.exec(masked)) !== null) {
@@ -2516,7 +2386,7 @@ export function preprocessTeradataSyntax(sql: string, dialect: SqlDialect): stri
 
     // 16. Backtick-quote aliases that are MySQL reserved words
     //     Teradata allows `AS current_time` but MySQL treats current_time as a function keyword
-    masked = changed ? maskStringsAndComments(result) : masked;
+    masked = changed ? maskTeradata(result) : masked;
     const reservedAliases = /\bAS\s+(CURRENT_TIME|CURRENT_TIMESTAMP|CURRENT_DATE|CURRENT_USER|LOCALTIME|LOCALTIMESTAMP)\b/gi;
     const aliasRewrites: Array<{ start: number; end: number; alias: string }> = [];
     while ((match = reservedAliases.exec(masked)) !== null) {
@@ -2532,7 +2402,7 @@ export function preprocessTeradataSyntax(sql: string, dialect: SqlDialect): stri
     // 17. Strip ORDER BY inside XMLAGG(...) arguments.
     //     MySQL proxy parser rejects ordered XMLAGG forms used in Teradata.
     //     Example: XMLAGG(XMLELEMENT(... ) ORDER BY col) -> XMLAGG(XMLELEMENT(... ))
-    masked = changed ? maskStringsAndComments(result) : masked;
+    masked = changed ? maskTeradata(result) : masked;
     const xmlAggRegex = /\bXMLAGG\s*\(/gi;
     const xmlAggOrderByRewrites: Array<{ start: number; end: number }> = [];
     while ((match = xmlAggRegex.exec(masked)) !== null) {
@@ -2543,7 +2413,7 @@ export function preprocessTeradataSyntax(sql: string, dialect: SqlDialect): stri
 
         const innerStart = openParen + 1;
         const innerEnd = closeParen;
-        const innerMasked = maskStringsAndComments(result.substring(innerStart, innerEnd));
+        const innerMasked = maskTeradata(result.substring(innerStart, innerEnd));
         const orderByRel = findOrderByAtDepth0(innerMasked);
         if (orderByRel === -1) { continue; }
 
@@ -2559,7 +2429,7 @@ export function preprocessTeradataSyntax(sql: string, dialect: SqlDialect): stri
 
     // 18. Strip XML method chaining .RETREIVE(...) / .RETRIEVE(...).
     //     The proxy parser cannot parse this Teradata XML extraction syntax.
-    masked = changed ? maskStringsAndComments(result) : masked;
+    masked = changed ? maskTeradata(result) : masked;
     const retrieveChainRegex = /\.\s*RETREI?VE\s*\(/gi;
     const retrieveChainRewrites: Array<{ start: number; end: number }> = [];
     while ((match = retrieveChainRegex.exec(masked)) !== null) {
@@ -2578,11 +2448,18 @@ export function preprocessTeradataSyntax(sql: string, dialect: SqlDialect): stri
     //     Teradata CREATE TABLE can have comma-separated options after the table name:
     //     CREATE TABLE t ,NO FALLBACK ,NO BEFORE JOURNAL ,CHECKSUM = DEFAULT ,(...)
     //     Strip everything between the table name and the opening paren of column defs.
-    masked = changed ? maskStringsAndComments(result) : masked;
-    const createTableStart = /\bCREATE\s+TABLE\s+\S+/gi;
+    masked = changed ? maskTeradata(result) : masked;
+    const createTableStart = /\bCREATE\s+TABLE\b/gi;
     const tableAttributeRewrites: Array<{ start: number; end: number; replacement: string }> = [];
     while ((match = createTableStart.exec(masked)) !== null) {
-        const afterName = match.index + match[0].length;
+        let afterName = match.index + match[0].length;
+        while (afterName < result.length && /\s/.test(masked[afterName])
+            && result[afterName] !== '"' && result[afterName] !== '`' && result[afterName] !== '[') {
+            afterName++;
+        }
+        const qualifiedNameMatch = /^(?:(?:"(?:""|[^"])*"|`(?:``|[^`])*`|\[(?:\]\]|[^\]])*\]|[^\s,;(."`[]+)(?:\s*\.\s*(?:"(?:""|[^"])*"|`(?:``|[^`])*`|\[(?:\]\]|[^\]])*\]|[^\s,;(."`[]+))*)/.exec(result.slice(afterName));
+        if (!qualifiedNameMatch) { continue; }
+        afterName += qualifiedNameMatch[0].length;
         // Find the opening paren for column definitions
         let pos = afterName;
         while (pos < masked.length && masked[pos] !== '(' && masked[pos] !== ';') { pos++; }
@@ -2595,13 +2472,13 @@ export function preprocessTeradataSyntax(sql: string, dialect: SqlDialect): stri
     }
     if (tableAttributeRewrites.length > 0) {
         result = applyTextRewrites(result, tableAttributeRewrites, rewrite => rewrite.replacement);
-        masked = maskStringsAndComments(result);
+        masked = maskTeradata(result);
         changed = true;
     }
 
     // 20. Strip CHARACTER SET ... NOT CASESPECIFIC / CASESPECIFIC from column definitions
     //     e.g., VARCHAR(6) CHARACTER SET UNICODE NOT CASESPECIFIC → VARCHAR(6)
-    masked = changed ? maskStringsAndComments(result) : masked;
+    masked = changed ? maskTeradata(result) : masked;
     const charSetRegex = /\bCHARACTER\s+SET\s+\w+(\s+NOT)?\s+CASESPECIFIC\b/gi;
     const charSetRewrites: Array<{ start: number; end: number }> = [];
     while ((match = charSetRegex.exec(masked)) !== null) {
@@ -2625,7 +2502,7 @@ export function preprocessTeradataSyntax(sql: string, dialect: SqlDialect): stri
     //     NO PRIMARY INDEX, (NO) FALLBACK, MAP = <map>, PARTITION BY ...
     //     Restrict this rewrite to CREATE TABLE DDL tails to avoid touching
     //     SELECT window clauses (e.g., PARTITION BY in OVER()).
-    masked = changed ? maskStringsAndComments(result) : masked;
+    masked = changed ? maskTeradata(result) : masked;
     const createTableDdlStart = /\bCREATE\s+TABLE\s+\S+/gi;
     const trailingTableOptionRewrites: Array<{ start: number; end: number }> = [];
     while ((match = createTableDdlStart.exec(masked)) !== null) {
@@ -2784,7 +2661,7 @@ function findStatementTerminatorAtDepth0(masked: string, pos: number): number {
 export function preprocessForParsing(
     sql: string, dialect: SqlDialect, options: { hoistNestedCtes?: boolean } = {}
 ): { sql: string; hadJinja: boolean } {
-    return withSqlDialectLexing(dialect, () => preprocessForParsingForDialect(sql, dialect, options.hoistNestedCtes !== false));
+    return preprocessForParsingForDialect(sql, dialect, options.hoistNestedCtes !== false);
 }
 
 function preprocessForParsingForDialect(
@@ -2797,7 +2674,7 @@ function preprocessForParsingForDialect(
     if (databricks !== null) { result = databricks; }
 
     if (hoistCtes) {
-        const hoisted = hoistNestedCtes(result);
+        const hoisted = hoistNestedCtes(result, dialect);
         if (hoisted !== null) { result = hoisted; }
     }
 
@@ -2816,7 +2693,7 @@ function preprocessForParsingForDialect(
     const redshiftTypes = preprocessRedshiftTypes(result, dialect);
     if (redshiftTypes !== null) { result = redshiftTypes; }
 
-    const groupingSets = rewriteGroupingSets(result);
+    const groupingSets = rewriteGroupingSets(result, dialect);
     if (groupingSets !== null) { result = groupingSets; }
 
     const oracle = preprocessOracleSyntax(result, dialect);
@@ -2832,17 +2709,4 @@ function preprocessForParsingForDialect(
     if (teradata !== null) { result = teradata; }
 
     return { sql: result, hadJinja };
-}
-
-export function stripSqlComments(sql: string, options: StripSqlCommentsOptions = {}): string {
-    const dialect = currentLexingDialect;
-    return stripSharedSqlComments(sql, {
-        ...(dialect ? {
-            backslashEscapes: dialectSupportsBackslashEscapes(dialect),
-            bracketIdentifiers: dialect === 'TransactSQL' || dialect === 'SQLite',
-            hashComments: dialectSupportsHashComments(dialect),
-            dollarQuotes: dialect !== 'MySQL' && dialect !== 'MariaDB',
-        } : {}),
-        ...options,
-    });
 }

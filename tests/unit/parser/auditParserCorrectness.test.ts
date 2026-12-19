@@ -6,7 +6,7 @@
 
 import { detectDialect, parseSql, parseSqlBatch, splitSqlStatements } from '../../../src/webview/sqlParser';
 import { regexFallbackParse } from '../../../src/webview/parser/dialects/fallback';
-import { maskStringsAndComments, withSqlDialectLexing } from '../../../src/webview/parser/dialects/preprocessing';
+import { maskStringsAndComments } from '../../../src/webview/parser/dialects/preprocessing';
 import type { SqlDialect } from '../../../src/webview/types';
 
 const replacer = (_key: string, value: unknown) => value instanceof Map ? [...value.entries()] : value;
@@ -194,10 +194,10 @@ describe('unqualified column lineage', () => {
 });
 
 describe('dialect-scoped # masking', () => {
-    it('keeps PostgreSQL # as an operator inside dialect-scoped work and restores the default', () => {
+    it('keeps PostgreSQL # as an operator when lexing with an explicit dialect and uses permissive defaults otherwise', () => {
         const sql = 'SELECT a # b AS x FROM t1';
-        expect(withSqlDialectLexing('PostgreSQL', () => maskStringsAndComments(sql))).toBe(sql);
-        expect(withSqlDialectLexing('MySQL', () => maskStringsAndComments(sql))).not.toContain('FROM t1');
+        expect(maskStringsAndComments(sql, 'PostgreSQL')).toBe(sql);
+        expect(maskStringsAndComments(sql, 'MySQL')).not.toContain('FROM t1');
         expect(maskStringsAndComments(sql)).not.toContain('FROM t1');
         expect(maskStringsAndComments(sql, { hashComments: false })).toBe(sql);
     });

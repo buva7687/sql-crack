@@ -1,9 +1,10 @@
 import { Parser } from 'node-sql-parser';
 import type { FlowEdge, FlowNode, ParseResult, QueryStats, SqlDialect } from '../../types';
 import type { ParserContext } from '../context';
-import { findMatchingParen, maskStringsAndComments, stripSqlComments } from '../dialects/preprocessing';
+import { findMatchingParen, maskStringsAndComments } from '../dialects/preprocessing';
 import { collectDatabricksAnnotations, preprocessDatabricksSyntax, restoreDatabricksAst } from '../dialects/databricks';
 import { getParserGrammar } from '../../../shared/dialect';
+import { getDialectLexingOptions, stripSqlComments } from '../../../shared';
 import { astifySql, prepareSqlAst } from '../astUtils';
 
 type GenIdFn = (prefix: string) => string;
@@ -204,13 +205,13 @@ function createApproximateQuerySource(
     edges: FlowEdge[],
     genId: GenIdFn
 ): string {
-    const stripped = stripSqlComments(querySql);
+    const stripped = stripSqlComments(querySql, getDialectLexingOptions(context.dialect));
     const sources = new Set<string>();
     const pattern = new RegExp(`\\b(?:FROM|JOIN)\\s+(${QUALIFIED_IDENTIFIER})`, 'giu');
     let match: RegExpExecArray | null;
 
     // CTE names are not source tables.
-    const masked = maskStringsAndComments(stripped);
+    const masked = maskStringsAndComments(stripped, context.dialect);
     const cteNames = new Set<string>();
     for (const cte of masked.matchAll(/(?:\bWITH\s+(?:RECURSIVE\s+)?|,\s*)([A-Za-z_][\w$]*|"[^"]*"|`[^`]*`)\s*(?:\([^()]*\)\s*)?AS\s*(?:(?:NOT\s+)?MATERIALIZED\s*)?\(/giu)) {
         const nameStart = cte.index + cte[0].indexOf(cte[1]);
@@ -584,11 +585,11 @@ function parseLoadDataStatement(args: TryParseBulkStatementArgs, strippedSql: st
  * Split `WITH a AS (...) INSERT OVERWRITE t SELECT ...` into its CTE list and
  * the INSERT OVERWRITE statement. Spark and Hive accept the CTEs first.
  */
-function splitLeadingCtes(strippedSql: string): { ctes: string; statement: string } {
+function splitLeadingCtes(strippedSql: string, dialect: SqlDialect): { ctes: string; statement: string } {
     if (!/^WITH\b/i.test(strippedSql)) {
         return { ctes: '', statement: strippedSql };
     }
-    const masked = maskStringsAndComments(strippedSql);
+    const masked = maskStringsAndComments(strippedSql, dialect);
     const insert = /INSERT\s+OVERWRITE\b/iy;
     let depth = 0;
     for (let i = 0; i < masked.length; i++) {
@@ -615,7 +616,7 @@ function prependCtes(ctes: string, querySql: string): string {
 
 function parseInsertOverwriteStatement(args: TryParseBulkStatementArgs, fullSql: string): ParseResult | null {
     const { context, sql, genId, processSelect } = args;
-    const { ctes, statement: strippedSql } = splitLeadingCtes(fullSql);
+    const { ctes, statement: strippedSql } = splitLeadingCtes(fullSql, context.dialect);
     if (!/^INSERT\s+OVERWRITE\b/i.test(strippedSql)) {
         return null;
     }
@@ -683,7 +684,7 @@ function parseInsertOverwriteStatement(args: TryParseBulkStatementArgs, fullSql:
 }
 
 export function tryParseBulkDataStatement(args: TryParseBulkStatementArgs): ParseResult | null {
-    const strippedSql = stripSqlComments(args.sql).trim();
+    const strippedSql = stripSqlComments(args.sql, getDialectLexingOptions(args.context.dialect)).trim();
     if (!strippedSql) {
         return null;
     }

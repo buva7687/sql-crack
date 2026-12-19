@@ -1,6 +1,6 @@
 import type { FlowNode, ParseResult, SqlDialect } from '../../types';
 import type { ParserContext } from '../context';
-import { stripSqlComments } from '../dialects/preprocessing';
+import { getDialectLexingOptions, stripSqlComments } from '../../../shared';
 import { createFlowEdge, extractOutputIntoInfo, type GenIdFn } from './delete';
 
 interface TryParseCompatibleUpdateArgs {
@@ -19,7 +19,7 @@ export function tryParseCompatibleUpdateStatement(args: TryParseCompatibleUpdate
         return null;
     }
 
-    const commentStripped = stripSqlComments(sql).trim();
+    const commentStripped = stripSqlComments(sql, getDialectLexingOptions(context.dialect)).trim();
     if (!/^UPDATE\b/i.test(commentStripped) || !/\bOUTPUT\b/i.test(commentStripped)) {
         return null;
     }

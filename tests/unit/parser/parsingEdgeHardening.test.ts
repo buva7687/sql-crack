@@ -51,14 +51,14 @@ describe('parsing edge hardening guards', () => {
     it('preserves temp-table identifiers when normalizing SQL for advanced issue detection', () => {
         const source = readFileSync(join(__dirname, '../../../src/webview/parser/hints/advancedIssues.ts'), 'utf8');
         expect(source).toContain('escapeRegex');
-        expect(source).toContain("import { maskStringsAndComments, stripSqlComments } from '../dialects/preprocessing';");
-        expect(source).toContain('const fullNormalizedSql = stripSqlComments(sql).replace(/\\s+/g, \' \').trim();');
+        expect(source).toContain('stripSqlComments');
+        expect(source).toContain('const fullNormalizedSql = stripSqlComments(sql, getDialectLexingOptions(context.dialect)).replace(/\\s+/g, \' \').trim();');
     });
 
     it('masks strings and comments before scanning CTE bodies in advanced issue detection', () => {
         const source = readFileSync(join(__dirname, '../../../src/webview/parser/hints/advancedIssues.ts'), 'utf8');
-        expect(source).toContain("import { maskStringsAndComments, stripSqlComments } from '../dialects/preprocessing';");
-        expect(source).toContain('maskedNormalizedSql ??= maskStringsAndComments(fullNormalizedSql);');
+        expect(source).toContain("import { maskStringsAndComments } from '../dialects/preprocessing';");
+        expect(source).toContain('maskedNormalizedSql ??= maskStringsAndComments(fullNormalizedSql, context.dialect);');
         expect(source).toContain('extractCteBodyScope(fullNormalizedSql, maskedNormalizedSql, cteName, context.dialect)');
         expect(source).toContain('const cteMatch = ctePattern.exec(maskedSql);');
     });

@@ -1,8 +1,8 @@
 import type { FlowEdge, FlowNode, SqlDialect } from '../../types';
 import type { ParserContext } from '../context';
-import { dialectSupportsBackslashEscapes, dialectSupportsHashComments, escapeRegex, getSqlIdentifierKey, getSqlRelationIdentifiers, maskSqlCommentsPreservingPositions, tokenizeSqlIdentifiers } from '../../../shared';
+import { escapeRegex, getDialectLexingOptions, getSqlIdentifierKey, getSqlRelationIdentifiers, maskSqlCommentsPreservingPositions, stripSqlComments, tokenizeSqlIdentifiers } from '../../../shared';
 import type { SqlIdentifier } from '../../../shared';
-import { maskStringsAndComments, stripSqlComments } from '../dialects/preprocessing';
+import { maskStringsAndComments } from '../dialects/preprocessing';
 
 /** Extract the bare CTE name from a label like "WITH foo" or "WITH RECURSIVE foo" */
 function extractCteName(label: string): string {
@@ -494,7 +494,7 @@ export function detectAdvancedIssues(context: ParserContext, nodes: FlowNode[], 
     // Keep offsets aligned with the original SQL while ensuring SELECT/FROM
     // tokens and parentheses inside comments or literals cannot look like
     // executable subqueries.
-    const maskedSql = maskStringsAndComments(sql);
+    const maskedSql = maskStringsAndComments(sql, context.dialect);
     const sqlLower = maskedSql.toLowerCase();
     
     // FROM nodes have generic descriptions (such as "Derived table with 2
@@ -732,7 +732,7 @@ export function detectAdvancedIssues(context: ParserContext, nodes: FlowNode[], 
     const selectNodes = collectSelectNodes(nodes);
     // Every intermediate SELECT checks the same source statement. Normalize
     // it once; large CTE chains otherwise repeat this full scan per CTE.
-    const fullNormalizedSql = stripSqlComments(sql).replace(/\s+/g, ' ').trim();
+    const fullNormalizedSql = stripSqlComments(sql, getDialectLexingOptions(context.dialect)).replace(/\s+/g, ' ').trim();
     let maskedNormalizedSql: string | undefined;
     let maskedDownstreamFullSql: string | undefined;
     let allQueryRelations: ReturnType<typeof getSqlRelationIdentifiers> | undefined;
@@ -757,16 +757,14 @@ export function detectAdvancedIssues(context: ParserContext, nodes: FlowNode[], 
         if (selectNode.depth !== undefined && selectNode.depth > (parentNode.depth ?? 0) + 1) { return; }
 
         const cteName = extractCteName(parentNode.label);
-        maskedNormalizedSql ??= maskStringsAndComments(fullNormalizedSql);
+        maskedNormalizedSql ??= maskStringsAndComments(fullNormalizedSql, context.dialect);
         const cteScope = extractCteBodyScope(fullNormalizedSql, maskedNormalizedSql, cteName, context.dialect);
         if (!cteScope) { return; }
         const normalizedSql = cteScope.bodySql;
-        maskedDownstreamFullSql ??= maskSqlCommentsPreservingPositions(fullNormalizedSql, {
-            maskStringLiterals: true,
-            backslashEscapes: dialectSupportsBackslashEscapes(context.dialect),
-            hashComments: dialectSupportsHashComments(context.dialect),
-            dollarQuotes: context.dialect !== 'MySQL' && context.dialect !== 'MariaDB',
-        });
+        maskedDownstreamFullSql ??= maskSqlCommentsPreservingPositions(
+            fullNormalizedSql,
+            getDialectLexingOptions(context.dialect, { maskStringLiterals: true })
+        );
         const downstreamSql = maskedDownstreamFullSql.slice(cteScope.bodyEnd + 1).trim();
         allQueryRelations ??= getSqlRelationIdentifiers(maskedDownstreamFullSql, context.dialect);
         const downstreamQualifiers = collectCteReferenceQualifiers(allQueryRelations, cteScope.bodyEnd, cteName);
