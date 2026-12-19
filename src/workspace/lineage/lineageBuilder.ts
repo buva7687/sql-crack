@@ -336,7 +336,7 @@ export class LineageBuilder implements LineageGraph {
     /**
      * Add table/view definition as node
      */
-    addDefinitionNode(def: SchemaDefinition): LineageNode {
+    private addDefinitionNode(def: SchemaDefinition): LineageNode {
         const tableKey = getDefinitionKey(def);
         const nodeId = this.getTableNodeId(def.type, tableKey);
         const fullName = getDisplayName(def.name, def.schema, def.catalog);
@@ -374,7 +374,7 @@ export class LineageBuilder implements LineageGraph {
     /**
      * Add column nodes for a table
      */
-    addColumnNodes(tableKey: string, columns: ColumnInfo[], nodeType: 'table' | 'view'): void {
+    private addColumnNodes(tableKey: string, columns: ColumnInfo[], nodeType: 'table' | 'view'): void {
         const tableNodeId = this.getTableNodeId(nodeType, tableKey);
         const tableNode = this.nodes.get(tableNodeId);
         if (!tableNode) {

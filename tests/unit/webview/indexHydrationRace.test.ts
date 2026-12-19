@@ -110,10 +110,13 @@ describe('webview refresh query state (H11, M15)', () => {
             isDarkTheme: jest.fn(() => true),
         }) as Record<string, jest.Mock>;
         jest.doMock('../../../src/webview/renderer', () => renderer);
+        const toolbarCleanup = jest.fn();
         const ui = {
+            createBatchTabs: jest.fn(),
+            disposeBatchTabs: jest.fn(),
             updateBatchTabs: jest.fn(),
             updateErrorBadge: jest.fn(),
-            createToolbar: jest.fn(() => ({ cleanup: jest.fn() })),
+            createToolbar: jest.fn(() => ({ cleanup: toolbarCleanup })),
             isCompareViewActive: jest.fn(() => false),
             showCompareView: jest.fn(),
         };
@@ -178,16 +181,20 @@ describe('webview refresh query state (H11, M15)', () => {
             }
         };
         const send = (data: unknown) => messageHandler!({ data });
+        const selectQuery = (queryIndex: number) => {
+            const batchTabsCallbacks = (ui.createBatchTabs.mock.calls[0] as unknown[] | undefined)?.[1] as { onQuerySelect?: (index: number) => void } | undefined;
+            batchTabsCallbacks?.onQuerySelect?.(queryIndex);
+        };
         const toolbarCallbacks = () => (ui.createToolbar.mock.calls[0] as unknown[] | undefined)?.[1] as any;
         const fireWindowEvent = (type: string) => windowListeners.get(type)?.();
         const saves = () => ((global as any).window.vscodeApi.postMessage as jest.Mock).mock.calls
             .map(([message]) => message)
             .filter(message => message.command === 'persistUiState');
-        return { batchCalls, parseAsync, render, renderer, send, settle, ui, toolbarCallbacks, fireWindowEvent, saves };
+        return { batchCalls, parseAsync, render, renderer, send, selectQuery, settle, ui, toolbarCallbacks, toolbarCleanup, fireWindowEvent, saves };
     };
 
     it('does not write a hydration started before the refreshed result into that result', async () => {
-        const { batchCalls, render, send, settle } = bootWebview();
+        const { batchCalls, render, send, selectQuery, settle } = bootWebview();
         const options = { dialect: 'MySQL', fileName: 'big.sql' };
 
         // 1. Initial result A: 60 statements, so queries 1..59 are compacted.
@@ -199,7 +206,7 @@ describe('webview refresh query state (H11, M15)', () => {
         // 2. Start a refresh (result B) and, while it parses, open query 2.
         send({ command: 'refresh', sql: 'B', options });
         await settle();
-        send({ command: 'switchToQuery', queryIndex: 1 });
+        selectQuery(1);
         await settle();
         const hydrationOfA = batchCalls.find(call => call.sql === 'SELECT a1 FROM t;');
         expect(hydrationOfA).toBeDefined();
@@ -212,9 +219,9 @@ describe('webview refresh query state (H11, M15)', () => {
 
         // 4. Result B keeps query 2 active. Re-opening it after the stale
         //    hydration settled must still show B's statement, not A's.
-        send({ command: 'switchToQuery', queryIndex: 0 });
+        selectQuery(0);
         await settle();
-        send({ command: 'switchToQuery', queryIndex: 1 });
+        selectQuery(1);
         await settle();
         const hydrationOfB = batchCalls.find(call => call.sql === 'SELECT b1 FROM t;');
         if (hydrationOfB) {
@@ -228,7 +235,7 @@ describe('webview refresh query state (H11, M15)', () => {
     });
 
     it('keeps the selected query across refreshes of the same document and resets for another (M15)', async () => {
-        const { batchCalls, render, send, settle } = bootWebview();
+        const { batchCalls, render, send, selectQuery, settle } = bootWebview();
         const refresh = async (sql: string, documentKey: string, prefix: string, count: number) => {
             send({ command: 'refresh', sql, options: { dialect: 'MySQL', fileName: 'q.sql' }, documentKey });
             await settle();
@@ -238,7 +245,7 @@ describe('webview refresh query state (H11, M15)', () => {
         const lastRenderedSql = () => render.mock.calls[render.mock.calls.length - 1]?.[0]?.sql;
 
         await refresh('v1', 'file:///a.sql', 'v1_', 4);
-        send({ command: 'switchToQuery', queryIndex: 2 });
+        selectQuery(2);
         await settle();
         expect(lastRenderedSql()).toBe('SELECT v1_2 FROM t;');
 
@@ -288,7 +295,7 @@ describe('webview refresh query state (H11, M15)', () => {
 
     it('keeps the last requested query when a joined hydration settles late (A1 follow-up)', async () => {
         for (const finalIndex of [0, 2]) {
-            const { batchCalls, render, send, settle } = bootWebview();
+            const { batchCalls, render, send, selectQuery, settle } = bootWebview();
             send({ command: 'refresh', sql: 'A', options: { dialect: 'MySQL', fileName: 'big.sql' } });
             await settle();
             batchCalls[0].result.resolve(makeBatch('a', 60));
@@ -298,7 +305,7 @@ describe('webview refresh query state (H11, M15)', () => {
 
             // Q2 starts hydrating, the user goes Q1 -> Q2 (joins) -> final.
             for (const index of [1, 0, 1, finalIndex]) {
-                send({ command: 'switchToQuery', queryIndex: index });
+                selectQuery(index);
                 await settle();
             }
             if (finalIndex === 2) {
@@ -315,13 +322,13 @@ describe('webview refresh query state (H11, M15)', () => {
     });
 
     it('still renders a re-requested query whose hydration was joined (A1)', async () => {
-        const { batchCalls, render, send, settle } = bootWebview();
+        const { batchCalls, render, send, selectQuery, settle } = bootWebview();
         send({ command: 'refresh', sql: 'A', options: { dialect: 'MySQL', fileName: 'big.sql' } });
         await settle();
         batchCalls[0].result.resolve(makeBatch('a', 60));
         await settle();
         for (const index of [1, 0, 1]) {
-            send({ command: 'switchToQuery', queryIndex: index });
+            selectQuery(index);
             await settle();
         }
         batchCalls.find(call => call.sql === 'SELECT a1 FROM t;')!.result
@@ -332,12 +339,12 @@ describe('webview refresh query state (H11, M15)', () => {
     });
 
     it('hides stale query tabs when a refresh parses zero statements (S4)', async () => {
-        const { batchCalls, send, settle, ui } = bootWebview();
+        const { batchCalls, send, selectQuery, settle, ui } = bootWebview();
         send({ command: 'refresh', sql: 'three', options: { dialect: 'MySQL', fileName: 'q.sql' }, documentKey: 'file:///q.sql' });
         await settle();
         batchCalls[0].result.resolve(makeBatch('q', 3));
         await settle();
-        send({ command: 'switchToQuery', queryIndex: 2 });
+        selectQuery(2);
         await settle();
 
         send({ command: 'refresh', sql: '-- c\n;', options: { dialect: 'MySQL', fileName: 'q.sql' }, documentKey: 'file:///q.sql' });
@@ -401,7 +408,7 @@ describe('webview refresh query state (H11, M15)', () => {
     });
 
     it('opens Compare against the hydrated query, not its loading placeholder (S5)', async () => {
-        const { batchCalls, send, settle, ui, toolbarCallbacks } = bootWebview();
+        const { batchCalls, send, selectQuery, settle, ui, toolbarCallbacks } = bootWebview();
         send({ command: 'refresh', sql: 'A', options: { dialect: 'MySQL', fileName: 'big.sql' }, documentKey: 'file:///big.sql' });
         await settle();
         batchCalls[0].result.resolve(makeBatch('a', 60));
@@ -412,7 +419,7 @@ describe('webview refresh query state (H11, M15)', () => {
             pinnedTabs: [{ id: 'pin-1', name: 'Earlier', sql: 'SELECT pinned FROM t;', dialect: 'MySQL', timestamp: 1 }],
         });
 
-        send({ command: 'switchToQuery', queryIndex: 5 });
+        selectQuery(5);
         await settle();
         toolbarCallbacks().onToggleCompareMode();
         await settle();
@@ -429,7 +436,7 @@ describe('webview refresh query state (H11, M15)', () => {
     });
 
     it('counts a query that recovery turns into an error as failed (S6)', async () => {
-        const { batchCalls, send, settle, ui } = bootWebview();
+        const { batchCalls, send, selectQuery, settle, ui } = bootWebview();
         const batch = makeBatch('q', 3);
         batch.queries[1] = { ...makeQuery('SET NOCOUNT ON;'), nodes: [] };
         send({ command: 'refresh', sql: 'three', options: { dialect: 'MySQL', fileName: 'q.sql' }, documentKey: 'file:///q.sql' });
@@ -439,7 +446,7 @@ describe('webview refresh query state (H11, M15)', () => {
         expect(ui.updateErrorBadge).not.toHaveBeenCalled();
 
         // Opening the empty query starts recovery; the re-parse fails.
-        send({ command: 'switchToQuery', queryIndex: 1 });
+        selectQuery(1);
         await settle();
         batchCalls.find(call => call.sql === 'SET NOCOUNT ON;')!.result.resolve({
             ...makeBatch('r', 1),
@@ -457,14 +464,14 @@ describe('webview refresh query state (H11, M15)', () => {
     });
 
     it('refreshes query tabs when hydration fails after switching away (S6)', async () => {
-        const { batchCalls, send, settle, ui } = bootWebview();
+        const { batchCalls, send, selectQuery, settle, ui } = bootWebview();
         send({ command: 'refresh', sql: 'A', options: { dialect: 'MySQL', fileName: 'big.sql' } });
         await settle();
         batchCalls[0].result.resolve(makeBatch('a', 60));
         await settle();
-        send({ command: 'switchToQuery', queryIndex: 1 });
+        selectQuery(1);
         await settle();
-        send({ command: 'switchToQuery', queryIndex: 0 });
+        selectQuery(0);
         await settle();
         const updatesBeforeFailure = ui.updateBatchTabs.mock.calls.length;
         batchCalls.find(call => call.sql === 'SELECT a1 FROM t;')!.result.resolve({
@@ -600,13 +607,13 @@ describe('webview refresh query state (H11, M15)', () => {
     });
 
     it('saves the outgoing document before a refresh resets it for another document', async () => {
-        const { batchCalls, send, settle, saves } = bootWebview();
+        const { batchCalls, send, selectQuery, settle, saves } = bootWebview();
         const waitForDebounce = () => new Promise(resolve => setTimeout(resolve, 200));
         send({ command: 'refresh', sql: 'A', options: { dialect: 'MySQL', fileName: 'a.sql' }, documentKey: 'file:///a.sql' });
         await settle();
         batchCalls[0].result.resolve(makeBatch('a', 3));
         await settle();
-        send({ command: 'switchToQuery', queryIndex: 2 });
+        selectQuery(2);
         await settle();
 
         send({ command: 'refresh', sql: 'B', options: { dialect: 'MySQL', fileName: 'b.sql' }, documentKey: 'file:///b.sql' });
@@ -628,7 +635,7 @@ describe('webview refresh query state (H11, M15)', () => {
     it('preserves the deferred query viewport when switching away before hydration finishes', async () => {
         const a = { scale: 1, offsetX: 10, offsetY: 20 };
         const b = { scale: 0.5, offsetX: -400, offsetY: -800 };
-        const { batchCalls, renderer, send, settle } = bootWebview({ initialUiState: {
+        const { batchCalls, renderer, send, selectQuery, settle } = bootWebview({ initialUiState: {
             version: 1, currentDialect: 'MySQL', currentQueryIndex: 0, userExplicitlySetDialect: false,
             compareModeActive: false, activeTabId: null,
             queryViewStates: [{ queryIndex: 0, viewState: a }, { queryIndex: 1, viewState: b }],
@@ -642,15 +649,15 @@ describe('webview refresh query state (H11, M15)', () => {
         batchCalls[0].result.resolve(makeBatch('a', 60));
         await settle();
         renderer.setViewState.mockClear();
-        send({ command: 'switchToQuery', queryIndex: 1 });
+        selectQuery(1);
         await settle();
-        send({ command: 'switchToQuery', queryIndex: 0 });
+        selectQuery(0);
         await settle();
         batchCalls.find(call => call.sql === 'SELECT a1 FROM t;')!.result.resolve({
             ...makeBatch('h', 1), queries: [makeQuery('SELECT a1 FROM t;')]
         });
         await settle();
-        send({ command: 'switchToQuery', queryIndex: 1 });
+        selectQuery(1);
         await settle();
         expect(renderer.setViewState).toHaveBeenLastCalledWith(b);
 
@@ -660,7 +667,7 @@ describe('webview refresh query state (H11, M15)', () => {
         const sql = 'WITH c AS (SELECT id, unused FROM users) SELECT id FROM c;';
         const realBatch = parseSqlBatch(sql, 'PostgreSQL');
         expect(realBatch.queries[0].hints.some((h: any) => h.message.includes('dead column'))).toBe(true);
-        const { batchCalls, render, send, settle } = bootWebview();
+        const { batchCalls, render, send, selectQuery, settle } = bootWebview();
         (global as any).window.showDeadColumnHints = false;
         send({ command: 'refresh', sql: 'A', options: { dialect: 'PostgreSQL', fileName: 'big.sql' } });
         await settle();
@@ -672,7 +679,7 @@ describe('webview refresh query state (H11, M15)', () => {
         const initialRendered = render.mock.calls.at(-1)?.[0];
         expect(initialRendered.hints.filter((h: any) => h.message.includes('dead column'))).toHaveLength(0);
         expect(warnings(initialRendered.nodes).filter(w => w.type === 'dead-column')).toHaveLength(0);
-        send({ command: 'switchToQuery', queryIndex: 1 });
+        selectQuery(1);
         await settle();
         batchCalls.find(call => call.sql === initial.queries[1].sql)!.result.resolve(parseSqlBatch(sql, 'PostgreSQL'));
         await settle();
@@ -713,6 +720,17 @@ describe('webview refresh query state (H11, M15)', () => {
         }
         expect(warnings(left.result.nodes).filter(warning => warning.type !== 'dead-column')).toEqual(baselineOtherWarnings);
         expect(left.result.hints.filter((hint: any) => !hint.message.includes('dead column'))).toEqual(baselineOtherHints);
+    });
+
+    it('disposes toolbar, batch tabs, and renderer on beforeunload', async () => {
+        const { renderer, ui, toolbarCleanup, settle, fireWindowEvent } = bootWebview();
+
+        await settle();
+        fireWindowEvent('beforeunload');
+
+        expect(toolbarCleanup).toHaveBeenCalledTimes(1);
+        expect(ui.disposeBatchTabs).toHaveBeenCalledTimes(1);
+        expect(renderer.cleanupRenderer).toHaveBeenCalledTimes(1);
     });
 
 });

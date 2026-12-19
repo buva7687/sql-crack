@@ -165,7 +165,6 @@ describe('Extension Activation Wiring', () => {
             expect(source).toContain("command: 'cursorPosition'");
             expect(source).toContain("command: 'runtimeConfig'");
             expect(source).toContain("command: 'markStale'");
-            expect(source).toContain("command: 'switchToQuery'");
         });
 
         it('WorkspaceWebviewMessage covers key workspace commands', () => {

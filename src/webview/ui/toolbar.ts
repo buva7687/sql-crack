@@ -16,6 +16,8 @@ import {
     ToolbarActionOptions,
 } from './toolbar/actionGroups';
 import { createFeatureGroupElement } from './toolbar/featureGroup';
+import { disposeLayoutPicker } from './layoutPicker';
+import { disposeExportDropdown } from './exportDropdown';
 export { setErrorBadgeClickHandler, updateErrorBadge, clearErrorBadge } from './toolbar/errorBadge';
 
 // Toolbar callbacks interface
@@ -386,8 +388,9 @@ export function createToolbar(
 
     // Cleanup function to remove all document event listeners
     const cleanup: ToolbarCleanup = () => {
-        toolbarAbortController?.abort();
-        toolbarAbortController = null;
+        disposeToolbar();
+        disposeLayoutPicker();
+        disposeExportDropdown();
         documentListeners.forEach(({ type, handler }) => {
             document.removeEventListener(type, handler);
             window.removeEventListener(type, handler);
