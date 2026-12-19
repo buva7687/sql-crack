@@ -35,31 +35,35 @@ const THEME_ALIASES = {
 };
 
 const VALID_VIEWS = new Set(['flow', 'workspace']);
+const PNG_SIGNATURE = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
+const MIN_PNG_BYTES = 24;
 
 function printUsage(stream = process.stdout) {
     stream.write(`Usage:
   node scripts/drive-vscode.js [options]
 
 Options:
-  --out <dir>          Output directory for PNG screenshots and manifest.json
-                       (default: <tmpdir>/sql-crack-screenshots)
-  --file <path>        SQL file to open (default: examples/demo-showcase.sql)
-  --workspace <dir>    Workspace folder to open in VS Code
-                       (default: directory containing --file)
-  --themes <list>      Comma-separated themes or aliases: dark, light, dark+,
-                       light+, hc, hc-light, or full VS Code theme name
-                       (default: dark,light)
-  --views <list>       Comma-separated views to capture: flow, workspace
-                       (default: flow)
-  --dialect <name>     Force sqlCrack.defaultDialect and disable auto-detect
-  --wait <ms>          Settle delay after view/theme changes in ms (default: 2500)
-  --vsix <path>        Test a packaged .vsix instead of the local repo checkout
-  --version <ver>      VS Code version for @vscode/test-electron
-                       (default: VSCODE_TEST_VERSION or "stable")
-  --executable <path>  Existing VS Code binary path (default: VSCODE_TEST_EXECUTABLE)
-  --cdp-port <port>    Explicit Chromium DevTools Protocol port (default: auto)
-  --dry-run            Validate inputs and print the capture plan as JSON
-  -h, --help           Show this help
+  --out <dir>              Output directory for PNG screenshots and manifest.json
+                           (default: <tmpdir>/sql-crack-screenshots)
+  --file <path>            SQL file to open (default: examples/demo-showcase.sql)
+  --workspace <dir>        Workspace folder to open in VS Code
+                           (default: directory containing --file)
+  --themes <list>          Comma-separated themes or aliases: dark, light, dark+,
+                           light+, hc, hc-light, or full VS Code theme name
+                           (default: dark,light)
+  --views <list>           Comma-separated views to capture: flow, workspace
+                           (default: flow)
+  --dialect <name>         Force sqlCrack.defaultDialect and disable auto-detect
+  --wait <ms>              Settle delay after view/theme changes in ms (default: 2500)
+  --vsix <path>            Test a packaged .vsix instead of the local repo checkout
+  --version <ver>          VS Code version for @vscode/test-electron
+                           (default: VSCODE_TEST_VERSION or "stable")
+  --executable <path>      Existing VS Code binary path (default: VSCODE_TEST_EXECUTABLE)
+  --cdp-port <port>        Explicit Chromium DevTools Protocol port (default: auto)
+  --allow-desktop-capture  Allow fallback to OS full-desktop screenshot utilities
+                           if CDP capture fails (disabled by default for privacy)
+  --dry-run                Validate inputs and print the capture plan as JSON
+  -h, --help               Show this help
 `);
 }
 
@@ -97,6 +101,7 @@ function parseArgs(argv, cwd = process.cwd()) {
         version: process.env.VSCODE_TEST_VERSION || 'stable',
         executable: process.env.VSCODE_TEST_EXECUTABLE || null,
         cdpPort: null,
+        allowDesktopCapture: false,
         dryRun: false,
         help: false,
     };
@@ -114,6 +119,8 @@ function parseArgs(argv, cwd = process.cwd()) {
             options.help = true;
         } else if (arg === '--dry-run') {
             options.dryRun = true;
+        } else if (arg === '--allow-desktop-capture') {
+            options.allowDesktopCapture = true;
         } else if (arg === '--out') {
             options.outDir = path.resolve(cwd, nextValue(i++, arg));
         } else if (arg === '--file') {
@@ -193,8 +200,25 @@ function buildPlan(options) {
         vsix: options.vsix,
         version: options.version,
         executable: options.executable,
+        allowDesktopCapture: Boolean(options.allowDesktopCapture),
         shots,
     };
+}
+
+function validatePngFile(filePath) {
+    if (!fs.existsSync(filePath)) {
+        throw new Error(`Screenshot file was not created: ${filePath}`);
+    }
+    const content = fs.readFileSync(filePath);
+    if (content.length < MIN_PNG_BYTES) {
+        fs.rmSync(filePath, { force: true });
+        throw new Error(`Captured screenshot is empty or truncated (${content.length} bytes): ${filePath}`);
+    }
+    if (!content.subarray(0, PNG_SIGNATURE.length).equals(PNG_SIGNATURE)) {
+        fs.rmSync(filePath, { force: true });
+        throw new Error(`Captured screenshot does not have a valid PNG signature: ${filePath}`);
+    }
+    return content.length;
 }
 
 function pickWorkbenchTarget(targets) {
@@ -434,28 +458,57 @@ function captureViaOs(outputPath) {
     throw new Error('Unsupported platform for OS screenshot fallback: ' + process.platform);
 }
 
-async function captureScreenshot(cdpPort, outputPath) {
+const PNG_SIGNATURE = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
+const MIN_PNG_BYTES = 24;
+
+function validatePngFile(filePath) {
+    if (!fs.existsSync(filePath)) {
+        throw new Error('Screenshot file was not created: ' + filePath);
+    }
+    const content = fs.readFileSync(filePath);
+    if (content.length < MIN_PNG_BYTES) {
+        fs.rmSync(filePath, { force: true });
+        throw new Error('Captured screenshot is empty or truncated (' + content.length + ' bytes): ' + filePath);
+    }
+    if (!content.subarray(0, PNG_SIGNATURE.length).equals(PNG_SIGNATURE)) {
+        fs.rmSync(filePath, { force: true });
+        throw new Error('Captured screenshot does not have a valid PNG signature: ' + filePath);
+    }
+    return content.length;
+}
+
+async function captureScreenshot(cdpPort, outputPath, allowDesktopCapture) {
+    let cdpFailureReason = 'CDP port was not configured or no workbench target was available';
     try {
         if (await captureViaCdp(cdpPort, outputPath)) {
             return 'cdp';
         }
     } catch (cdpErr) {
-        console.warn('[drive-vscode] CDP capture unavailable, falling back to OS capture:', cdpErr.message);
+        cdpFailureReason = cdpErr instanceof Error ? cdpErr.message : String(cdpErr);
     }
+    if (!allowDesktopCapture) {
+        throw new Error(
+            'CDP screenshot capture failed (' + cdpFailureReason + '). '
+            + 'Desktop screenshot fallback is disabled by default to avoid capturing unrelated windows; '
+            + 're-run with --allow-desktop-capture to opt in.'
+        );
+    }
+    console.warn('[drive-vscode] CDP capture unavailable (' + cdpFailureReason + '); using opted-in desktop capture.');
     return captureViaOs(outputPath);
 }
 
-async function waitForWebviewTab(expectedLabel, timeoutMs) {
+async function waitForActiveWebviewTab(expectedLabel, timeoutMs) {
     const deadline = Date.now() + timeoutMs;
     while (Date.now() < deadline) {
         const found = vscode.window.tabGroups.all.some((group) =>
             group.tabs.some((tab) =>
                 tab.input instanceof vscode.TabInputWebview
-                && (!expectedLabel || tab.label.includes(expectedLabel))
+                && tab.isActive === true
+                && (!expectedLabel || (typeof tab.label === 'string' && tab.label.includes(expectedLabel)))
             )
         );
         if (found) return true;
-        await sleep(100);
+        await sleep(50);
     }
     return false;
 }
@@ -485,34 +538,36 @@ exports.run = async () => {
 
     const document = await vscode.workspace.openTextDocument(vscode.Uri.file(config.file));
     await vscode.window.showTextDocument(document, { preview: false });
-    await sleep(500);
+    await sleep(Math.min(500, config.waitMs));
 
     const workbenchConfig = vscode.workspace.getConfiguration('workbench');
     const results = [];
+    const flowTimeoutMs = typeof config.tabTimeoutMs === 'number' ? config.tabTimeoutMs : 10000;
+    const workspaceTimeoutMs = typeof config.tabTimeoutMs === 'number' ? config.tabTimeoutMs : 15000;
 
-    const openedViews = new Set();
     for (const shot of config.shots) {
         await workbenchConfig.update('colorTheme', shot.themeName, vscode.ConfigurationTarget.Global);
-        await sleep(400);
+        await sleep(Math.min(400, config.waitMs));
 
         if (shot.view === 'flow') {
             await vscode.window.showTextDocument(document, { preview: false, viewColumn: vscode.ViewColumn.One });
             await vscode.commands.executeCommand('sql-crack.visualize');
-            if (!openedViews.has('flow')) {
-                await waitForWebviewTab('SQL Flow', 10000);
-                openedViews.add('flow');
+            const opened = await waitForActiveWebviewTab('SQL Flow', flowTimeoutMs);
+            if (!opened) {
+                throw new Error('SQL Flow webview tab did not open and become active within ' + flowTimeoutMs + 'ms for ' + shot.filename);
             }
         } else if (shot.view === 'workspace') {
             await vscode.commands.executeCommand('sql-crack.analyzeWorkspace');
-            if (!openedViews.has('workspace')) {
-                await waitForWebviewTab('Workspace', 15000);
-                openedViews.add('workspace');
+            const opened = await waitForActiveWebviewTab('Workspace', workspaceTimeoutMs);
+            if (!opened) {
+                throw new Error('Workspace webview tab did not open and become active within ' + workspaceTimeoutMs + 'ms for ' + shot.filename);
             }
         }
 
         await sleep(config.waitMs);
-        const method = await captureScreenshot(config.cdpPort, shot.outputPath);
-        const bytes = fs.existsSync(shot.outputPath) ? fs.statSync(shot.outputPath).size : 0;
+        fs.rmSync(shot.outputPath, { force: true });
+        const method = await captureScreenshot(config.cdpPort, shot.outputPath, Boolean(config.allowDesktopCapture));
+        const bytes = validatePngFile(shot.outputPath);
         const entry = { ...shot, method, bytes };
         results.push(entry);
         console.log('[drive-vscode] Captured ' + shot.filename + ' (' + bytes + ' bytes via ' + method + ')');
@@ -640,10 +695,12 @@ if (require.main === module) {
 
 module.exports = {
     THEME_ALIASES,
+    PNG_SIGNATURE,
     parseArgs,
     resolveThemeName,
     slugify,
     buildPlan,
+    validatePngFile,
     pickWorkbenchTarget,
     buildDriverSource,
     runDrive,
