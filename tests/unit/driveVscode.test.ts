@@ -1,3 +1,4 @@
+import { EventEmitter } from 'events';
 import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
@@ -8,12 +9,13 @@ const driveVscode = require('../../scripts/drive-vscode.js') as {
     parseArgs: (argv: string[], cwd?: string) => any;
     resolveThemeName: (raw: string) => string;
     buildPlan: (options: any) => any;
-    validatePngFile: (filePath: string) => number;
+    validatePngBuffer: (content: Buffer, label?: string) => { bytes: number; width: number; height: number };
+    validatePngFile: (filePath: string) => { bytes: number; width: number; height: number };
     pickWorkbenchTarget: (targets: any[]) => any;
     buildDriverSource: () => string;
 };
 
-// Minimal valid 1x1 PNG (67 bytes, valid PNG signature + IHDR/IDAT/IEND).
+// Minimal valid 1x1 PNG (67 bytes, valid PNG signature + IHDR/IDAT/IEND + valid CRCs).
 const SAMPLE_PNG = Buffer.from(
     'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==',
     'base64'
@@ -21,10 +23,104 @@ const SAMPLE_PNG = Buffer.from(
 
 class FakeTabInputWebview {}
 
+function encodeWsTextFrame(text: string): Buffer {
+    const payload = Buffer.from(text, 'utf8');
+    if (payload.length < 126) {
+        return Buffer.concat([Buffer.from([0x81, payload.length]), payload]);
+    }
+    const header = Buffer.alloc(4);
+    header[0] = 0x81;
+    header[1] = 126;
+    header.writeUInt16BE(payload.length, 2);
+    return Buffer.concat([header, payload]);
+}
+
+function decodeWsClientFrame(buffer: Buffer): string | null {
+    if (buffer.length < 6) { return null; }
+    const masked = (buffer[1] & 0x80) !== 0;
+    let length = buffer[1] & 0x7f;
+    let offset = 2;
+    if (length === 126) {
+        if (buffer.length < 8) { return null; }
+        length = buffer.readUInt16BE(2);
+        offset = 4;
+    }
+    const maskOffset = offset;
+    const payloadStart = offset + (masked ? 4 : 0);
+    if (buffer.length < payloadStart + length) { return null; }
+    const payload = Buffer.from(buffer.subarray(payloadStart, payloadStart + length));
+    if (masked) {
+        const mask = buffer.subarray(maskOffset, maskOffset + 4);
+        for (let i = 0; i < payload.length; i++) {
+            payload[i] ^= mask[i & 3];
+        }
+    }
+    return payload.toString('utf8');
+}
+
+function createMockCdpHttp(handlers: {
+    targets: Array<Record<string, unknown>>;
+    onCommand: (targetPath: string, method: string, params: Record<string, unknown>) => unknown;
+}) {
+    return {
+        get: (_url: string, cb: (res: EventEmitter & { setEncoding: () => void }) => void) => {
+            const req = Object.assign(new EventEmitter(), {
+                setTimeout: () => req,
+                destroy: () => undefined,
+            });
+            queueMicrotask(() => {
+                const res = Object.assign(new EventEmitter(), { setEncoding: () => undefined });
+                cb(res);
+                res.emit('data', JSON.stringify(handlers.targets));
+                res.emit('end');
+            });
+            return req;
+        },
+        request: (opts: { path: string }) => {
+            const req = Object.assign(new EventEmitter(), {
+                destroy: () => undefined,
+                end: () => {
+                    queueMicrotask(() => {
+                        let buf = Buffer.alloc(0);
+                        const socket = Object.assign(new EventEmitter(), {
+                            end: () => undefined,
+                            write: (chunk: Buffer) => {
+                                buf = Buffer.concat([buf, chunk]);
+                                const text = decodeWsClientFrame(buf);
+                                if (!text) { return; }
+                                const msg = JSON.parse(text) as { id: number; method: string; params?: Record<string, unknown> };
+                                queueMicrotask(() => {
+                                    try {
+                                        const result = handlers.onCommand(opts.path || '/', msg.method, msg.params || {});
+                                        socket.emit('data', encodeWsTextFrame(JSON.stringify({ id: msg.id, result })));
+                                    } catch (err) {
+                                        socket.emit('data', encodeWsTextFrame(JSON.stringify({
+                                            id: msg.id,
+                                            error: { message: err instanceof Error ? err.message : String(err) },
+                                        })));
+                                    }
+                                });
+                            },
+                        });
+                        req.emit('upgrade', {}, socket, Buffer.alloc(0));
+                    });
+                },
+            });
+            return req;
+        },
+    };
+}
+
 function runGeneratedDriver(options: {
     config: Record<string, unknown>;
     tabs: Array<{ label: string; isActive: boolean; isWebview?: boolean }>;
     onExecFileSync?: (cmd: string, args: string[]) => void;
+    onConfigUpdate?: (section: string, key: string, value: unknown) => void;
+    onTabClose?: (label: string) => void;
+    mockCdp?: {
+        targets: Array<Record<string, unknown>>;
+        onCommand: (targetPath: string, method: string, params: Record<string, unknown>) => unknown;
+    };
 }): Promise<{ execCalls: Array<{ cmd: string; args: string[] }> }> {
     const driverSource = driveVscode.buildDriverSource();
     const execCalls: Array<{ cmd: string; args: string[] }> = [];
@@ -37,12 +133,20 @@ function runGeneratedDriver(options: {
             getExtension: () => ({ isActive: true, activate: async () => undefined }),
         },
         workspace: {
-            getConfiguration: () => ({ update: async () => undefined }),
+            getConfiguration: (section: string) => ({
+                update: async (key: string, value: unknown) => {
+                    options.onConfigUpdate?.(section, key, value);
+                },
+            }),
             openTextDocument: async (uri: { fsPath: string }) => ({ uri }),
         },
         window: {
             showTextDocument: async () => undefined,
             tabGroups: {
+                close: async (tab: { label: string }) => {
+                    options.onTabClose?.(tab.label);
+                    return true;
+                },
                 all: [{
                     tabs: options.tabs.map(tab => ({
                         label: tab.label,
@@ -66,6 +170,7 @@ function runGeneratedDriver(options: {
     const customRequire = (id: string): unknown => {
         if (id === 'vscode') { return mockVscode; }
         if (id === 'child_process') { return mockChildProcess; }
+        if (id === 'http' && options.mockCdp) { return createMockCdpHttp(options.mockCdp); }
         return require(id);
     };
 
@@ -143,17 +248,30 @@ describe('scripts/drive-vscode.js', () => {
         expect(() => driveVscode.parseArgs(['--cdp-port', '99999'])).toThrow(/--cdp-port/);
     });
 
-    it('selects the VS Code workbench page target from CDP /json entries', () => {
-        const targets = [
-            { type: 'background_page', url: 'file:///bg', webSocketDebuggerUrl: 'ws://1/bg' },
-            { type: 'page', url: 'vscode-webview://123/index.html', webSocketDebuggerUrl: 'ws://1/webview' },
-            { type: 'page', url: 'vscode-file://vscode-app/out/vs/code/electron-sandbox/workbench/workbench.html', webSocketDebuggerUrl: 'ws://1/workbench' },
-        ];
-        expect(driveVscode.pickWorkbenchTarget(targets)?.webSocketDebuggerUrl).toBe('ws://1/workbench');
+    it('requires an explicit VS Code workbench CDP target and never falls back to unrelated pages', () => {
+        const workbenchTarget = {
+            type: 'page',
+            url: 'vscode-file://vscode-app/out/vs/code/electron-sandbox/workbench/workbench.html',
+            webSocketDebuggerUrl: 'ws://127.0.0.1:9222/workbench',
+        };
+        const unrelatedWebview = {
+            type: 'page',
+            url: 'vscode-webview://123/index.html',
+            webSocketDebuggerUrl: 'ws://127.0.0.1:9222/webview',
+        };
+        const bgTarget = {
+            type: 'background_page',
+            url: 'file:///bg',
+            webSocketDebuggerUrl: 'ws://127.0.0.1:9222/bg',
+        };
+
+        expect(driveVscode.pickWorkbenchTarget([bgTarget, unrelatedWebview, workbenchTarget]))
+            .toEqual(workbenchTarget);
+        expect(driveVscode.pickWorkbenchTarget([bgTarget, unrelatedWebview])).toBeNull();
         expect(driveVscode.pickWorkbenchTarget([])).toBeNull();
     });
 
-    it('validates PNG screenshots and removes empty or non-PNG files', () => {
+    it('validates full PNG chunk structure and CRCs and rejects signature-only/corrupted files', () => {
         const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), 'sql-crack-png-val-'));
         try {
             const missing = path.join(tempDir, 'missing.png');
@@ -164,14 +282,39 @@ describe('scripts/drive-vscode.js', () => {
             expect(() => driveVscode.validatePngFile(empty)).toThrow(/empty or truncated/);
             expect(fs.existsSync(empty)).toBe(false);
 
-            const bogus = path.join(tempDir, 'bogus.png');
-            fs.writeFileSync(bogus, Buffer.from('not a png file at all - 1234567890'));
-            expect(() => driveVscode.validatePngFile(bogus)).toThrow(/valid PNG signature/);
-            expect(fs.existsSync(bogus)).toBe(false);
+            // 24-byte signature + 16 zero bytes must be rejected.
+            const zeroPayload = path.join(tempDir, 'zeros.png');
+            fs.writeFileSync(zeroPayload, Buffer.concat([driveVscode.PNG_SIGNATURE, Buffer.alloc(16)]));
+            expect(() => driveVscode.validatePngFile(zeroPayload)).toThrow(/truncated/);
+            expect(fs.existsSync(zeroPayload)).toBe(false);
+
+            // 64-byte signature + zeros (passes length check, must fail CRC/IHDR check).
+            const paddedZeros = path.join(tempDir, 'padded-zeros.png');
+            fs.writeFileSync(paddedZeros, Buffer.concat([driveVscode.PNG_SIGNATURE, Buffer.alloc(56)]));
+            expect(() => driveVscode.validatePngFile(paddedZeros)).toThrow(/IHDR|CRC32/);
+            expect(fs.existsSync(paddedZeros)).toBe(false);
+
+            // Single flipped byte inside valid PNG must fail CRC32 check.
+            const corruptedCrc = path.join(tempDir, 'bad-crc.png');
+            const mutated = Buffer.from(SAMPLE_PNG);
+            mutated[20] ^= 0xff;
+            fs.writeFileSync(corruptedCrc, mutated);
+            expect(() => driveVscode.validatePngFile(corruptedCrc)).toThrow(/CRC32/);
+            expect(fs.existsSync(corruptedCrc)).toBe(false);
+
+            // Trailing bytes after IEND must be rejected.
+            const trailing = path.join(tempDir, 'trailing.png');
+            fs.writeFileSync(trailing, Buffer.concat([SAMPLE_PNG, Buffer.from([1, 2, 3])]));
+            expect(() => driveVscode.validatePngFile(trailing)).toThrow(/trailing bytes/);
+            expect(fs.existsSync(trailing)).toBe(false);
 
             const valid = path.join(tempDir, 'valid.png');
             fs.writeFileSync(valid, SAMPLE_PNG);
-            expect(driveVscode.validatePngFile(valid)).toBe(SAMPLE_PNG.length);
+            expect(driveVscode.validatePngFile(valid)).toEqual({
+                bytes: SAMPLE_PNG.length,
+                width: 1,
+                height: 1,
+            });
         } finally {
             fs.rmSync(tempDir, { recursive: true, force: true });
         }
@@ -188,7 +331,7 @@ describe('scripts/drive-vscode.js', () => {
         expect(output).toContain('--views');
     });
 
-    describe('generated driver failure and safety guarantees', () => {
+    describe('generated driver failure, readiness, and safety guarantees', () => {
         const buildShotConfig = (outDir: string, overrides: Record<string, unknown> = {}) => ({
             outDir,
             file: path.join(repoRoot, 'examples', 'demo-showcase.sql'),
@@ -196,6 +339,7 @@ describe('scripts/drive-vscode.js', () => {
             dialect: null,
             waitMs: 0,
             tabTimeoutMs: 60,
+            renderTimeoutMs: 120,
             cdpPort: 0,
             allowDesktopCapture: false,
             shots: [{
@@ -250,43 +394,189 @@ describe('scripts/drive-vscode.js', () => {
             }
         });
 
-        it('fails when opted-in capture writes no file or an invalid PNG and does not emit manifest', async () => {
-            const outDir = fs.mkdtempSync(path.join(os.tmpdir(), 'sql-crack-drive-empty-'));
+        it('fails when opted-in capture writes a corrupted PNG and does not emit manifest', async () => {
+            const outDir = fs.mkdtempSync(path.join(os.tmpdir(), 'sql-crack-drive-corrupt-'));
             const shotPath = path.join(outDir, 'flow-dark.png');
             try {
-                // Seed a stale valid PNG to verify the driver clears it before capturing.
                 fs.writeFileSync(shotPath, SAMPLE_PNG);
                 await expect(runGeneratedDriver({
                     config: buildShotConfig(outDir, { allowDesktopCapture: true }),
                     tabs: [{ label: 'SQL Flow', isActive: true }],
                     onExecFileSync: () => {
-                        // Simulate a silent no-op screenshot command.
+                        fs.writeFileSync(shotPath, Buffer.concat([driveVscode.PNG_SIGNATURE, Buffer.alloc(16)]));
                     },
-                })).rejects.toThrow(/was not created/);
+                })).rejects.toThrow(/truncated/);
+                expect(fs.existsSync(shotPath)).toBe(false);
                 expect(fs.existsSync(path.join(outDir, 'manifest.json'))).toBe(false);
             } finally {
                 fs.rmSync(outDir, { recursive: true, force: true });
             }
         });
 
-        it('succeeds and writes manifest.json when the active tab opens and a valid PNG is captured', async () => {
-            const outDir = fs.mkdtempSync(path.join(os.tmpdir(), 'sql-crack-drive-ok-'));
-            const shotPath = path.join(outDir, 'flow-dark.png');
+        it('fails via CDP when only an unrelated webview page exists (no workbench target)', async () => {
+            const outDir = fs.mkdtempSync(path.join(os.tmpdir(), 'sql-crack-drive-noworkbench-'));
             try {
-                const { execCalls } = await runGeneratedDriver({
-                    config: buildShotConfig(outDir, { allowDesktopCapture: true }),
+                await expect(runGeneratedDriver({
+                    config: buildShotConfig(outDir, { cdpPort: 9222 }),
                     tabs: [{ label: 'SQL Flow', isActive: true }],
-                    onExecFileSync: () => {
-                        fs.writeFileSync(shotPath, SAMPLE_PNG);
+                    mockCdp: {
+                        targets: [{
+                            type: 'page',
+                            url: 'vscode-webview://unrelated/index.html',
+                            webSocketDebuggerUrl: 'ws://127.0.0.1:9222/webview',
+                        }],
+                        onCommand: (_targetPath, method) => {
+                            if (method === 'Runtime.evaluate') {
+                                return { result: { value: { matched: true, ready: true, action: null, nodeCount: 3, blockedBy: null } } };
+                            }
+                            return { data: SAMPLE_PNG.toString('base64') };
+                        },
+                    },
+                })).rejects.toThrow(/No VS Code workbench CDP page target found/);
+                expect(fs.existsSync(path.join(outDir, 'manifest.json'))).toBe(false);
+            } finally {
+                fs.rmSync(outDir, { recursive: true, force: true });
+            }
+        });
+
+        it('fails via CDP when SQL Flow remains obscured by onboarding or Workspace remains at Start Analysis', async () => {
+            const outDir = fs.mkdtempSync(path.join(os.tmpdir(), 'sql-crack-drive-blocked-'));
+            try {
+                await expect(runGeneratedDriver({
+                    config: buildShotConfig(outDir, { cdpPort: 9222, renderTimeoutMs: 150 }),
+                    tabs: [{ label: 'SQL Flow', isActive: true }],
+                    mockCdp: {
+                        targets: [
+                            {
+                                type: 'page',
+                                url: 'vscode-file://vscode-app/out/vs/code/electron-sandbox/workbench/workbench.html',
+                                webSocketDebuggerUrl: 'ws://127.0.0.1:9222/workbench',
+                            },
+                            {
+                                type: 'iframe',
+                                url: 'vscode-webview://flow/index.html',
+                                webSocketDebuggerUrl: 'ws://127.0.0.1:9222/webview',
+                            },
+                        ],
+                        onCommand: (targetPath, method) => {
+                            if (method === 'Runtime.evaluate' && targetPath === '/webview') {
+                                return {
+                                    result: {
+                                        value: {
+                                            matched: true,
+                                            ready: false,
+                                            action: 'dismissed-onboarding',
+                                            nodeCount: 0,
+                                            blockedBy: 'first-run-overlay',
+                                        },
+                                    },
+                                };
+                            }
+                            return { result: { value: { matched: false, ready: false } } };
+                        },
+                    },
+                })).rejects.toThrow(/did not render ready graph nodes.*first-run-overlay/);
+                expect(fs.existsSync(path.join(outDir, 'manifest.json'))).toBe(false);
+            } finally {
+                fs.rmSync(outDir, { recursive: true, force: true });
+            }
+        });
+
+        it('sets auto-index threshold, dismisses onboarding, waits for rendered graph via CDP, and validates PNG output', async () => {
+            const outDir = fs.mkdtempSync(path.join(os.tmpdir(), 'sql-crack-drive-cdp-ok-'));
+            const configUpdates: Array<{ section: string; key: string; value: unknown }> = [];
+            const closedTabs: string[] = [];
+            let evalCount = 0;
+
+            try {
+                await runGeneratedDriver({
+                    config: buildShotConfig(outDir, {
+                        cdpPort: 9222,
+                        renderTimeoutMs: 1000,
+                        shots: [
+                            {
+                                view: 'flow',
+                                theme: 'dark',
+                                themeName: 'Default Dark Modern',
+                                filename: 'flow-dark.png',
+                                outputPath: path.join(outDir, 'flow-dark.png'),
+                            },
+                            {
+                                view: 'workspace',
+                                theme: 'light',
+                                themeName: 'Default Light Modern',
+                                filename: 'workspace-light.png',
+                                outputPath: path.join(outDir, 'workspace-light.png'),
+                            },
+                        ],
+                    }),
+                    tabs: [
+                        { label: 'SQL Flow', isActive: true },
+                        { label: 'Workspace Dependencies', isActive: true },
+                    ],
+                    onConfigUpdate: (section, key, value) => configUpdates.push({ section, key, value }),
+                    onTabClose: (label) => closedTabs.push(label),
+                    mockCdp: {
+                        targets: [
+                            {
+                                type: 'page',
+                                url: 'vscode-file://vscode-app/out/vs/code/electron-sandbox/workbench/workbench.html',
+                                webSocketDebuggerUrl: 'ws://127.0.0.1:9222/workbench',
+                            },
+                            {
+                                type: 'iframe',
+                                url: 'vscode-webview://flow/index.html',
+                                webSocketDebuggerUrl: 'ws://127.0.0.1:9222/webview',
+                            },
+                        ],
+                        onCommand: (targetPath, method) => {
+                            if (method === 'Runtime.evaluate') {
+                                if (targetPath !== '/webview') {
+                                    return { result: { value: { matched: false, ready: false } } };
+                                }
+                                evalCount++;
+                                // First poll sees onboarding / Start Analysis; second poll sees rendered graph nodes.
+                                return {
+                                    result: {
+                                        value: evalCount === 1
+                                            ? { matched: true, ready: false, action: 'clicked-start-analysis', nodeCount: 0, blockedBy: 'manual-start' }
+                                            : { matched: true, ready: true, action: null, nodeCount: 5, blockedBy: null },
+                                    },
+                                };
+                            }
+                            if (method === 'Page.captureScreenshot' && targetPath === '/workbench') {
+                                return { data: SAMPLE_PNG.toString('base64') };
+                            }
+                            throw new Error(`Unexpected CDP call ${method} on ${targetPath}`);
+                        },
                     },
                 });
-                expect(execCalls.length).toBeGreaterThan(0);
+
+                expect(configUpdates).toContainEqual({
+                    section: 'sqlCrack',
+                    key: 'workspaceAutoIndexThreshold',
+                    value: 500,
+                });
+                expect(closedTabs).toEqual(['SQL Flow']);
+                expect(evalCount).toBeGreaterThanOrEqual(2);
+
                 const manifest = JSON.parse(fs.readFileSync(path.join(outDir, 'manifest.json'), 'utf8'));
                 expect(manifest.screenshots).toEqual([
                     expect.objectContaining({
                         view: 'flow',
                         filename: 'flow-dark.png',
+                        method: 'cdp',
                         bytes: SAMPLE_PNG.length,
+                        width: 1,
+                        height: 1,
+                    }),
+                    expect.objectContaining({
+                        view: 'workspace',
+                        filename: 'workspace-light.png',
+                        method: 'cdp',
+                        bytes: SAMPLE_PNG.length,
+                        width: 1,
+                        height: 1,
                     }),
                 ]);
             } finally {

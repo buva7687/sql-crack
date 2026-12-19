@@ -36,7 +36,106 @@ const THEME_ALIASES = {
 
 const VALID_VIEWS = new Set(['flow', 'workspace']);
 const PNG_SIGNATURE = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
-const MIN_PNG_BYTES = 24;
+const MIN_PNG_BYTES = 33;
+
+const CRC32_TABLE = (() => {
+    const table = new Uint32Array(256);
+    for (let n = 0; n < 256; n++) {
+        let c = n;
+        for (let k = 0; k < 8; k++) {
+            c = (c & 1) ? (0xedb88320 ^ (c >>> 1)) : (c >>> 1);
+        }
+        table[n] = c >>> 0;
+    }
+    return table;
+})();
+
+function crc32(buffer) {
+    let crc = 0xffffffff;
+    for (let i = 0; i < buffer.length; i++) {
+        crc = CRC32_TABLE[(crc ^ buffer[i]) & 0xff] ^ (crc >>> 8);
+    }
+    return (crc ^ 0xffffffff) >>> 0;
+}
+
+function validatePngBuffer(content, label = '<buffer>') {
+    if (!Buffer.isBuffer(content) || content.length < MIN_PNG_BYTES) {
+        throw new Error(`Captured screenshot is empty or truncated (${content ? content.length : 0} bytes): ${label}`);
+    }
+    if (!content.subarray(0, PNG_SIGNATURE.length).equals(PNG_SIGNATURE)) {
+        throw new Error(`Captured screenshot does not have a valid PNG signature: ${label}`);
+    }
+
+    let offset = PNG_SIGNATURE.length;
+    let width = 0;
+    let height = 0;
+    let sawIhdr = false;
+    let sawIdat = false;
+    let sawIend = false;
+
+    while (offset < content.length) {
+        if (offset + 12 > content.length) {
+            throw new Error(`Captured PNG has truncated chunk header at byte ${offset}: ${label}`);
+        }
+        const length = content.readUInt32BE(offset);
+        const type = content.subarray(offset + 4, offset + 8).toString('ascii');
+        const dataStart = offset + 8;
+        const dataEnd = dataStart + length;
+        const crcEnd = dataEnd + 4;
+        if (crcEnd > content.length) {
+            throw new Error(`Captured PNG chunk "${type}" extends past EOF: ${label}`);
+        }
+        const expectedCrc = content.readUInt32BE(dataEnd);
+        const actualCrc = crc32(content.subarray(offset + 4, dataEnd));
+        if (expectedCrc !== actualCrc) {
+            throw new Error(`Captured PNG chunk "${type}" failed CRC32 validation: ${label}`);
+        }
+
+        if (!sawIhdr) {
+            if (type !== 'IHDR' || length !== 13) {
+                throw new Error(`Captured PNG must start with a 13-byte IHDR chunk (got "${type}", ${length} bytes): ${label}`);
+            }
+            width = content.readUInt32BE(dataStart);
+            height = content.readUInt32BE(dataStart + 4);
+            const bitDepth = content[dataStart + 8];
+            const colorType = content[dataStart + 9];
+            const compression = content[dataStart + 10];
+            const filter = content[dataStart + 11];
+            const interlace = content[dataStart + 12];
+            const validBitDepths = new Set([1, 2, 4, 8, 16]);
+            const validColorTypes = new Set([0, 2, 3, 4, 6]);
+            if (width <= 0 || height <= 0
+                || !validBitDepths.has(bitDepth)
+                || !validColorTypes.has(colorType)
+                || compression !== 0
+                || filter !== 0
+                || (interlace !== 0 && interlace !== 1)) {
+                throw new Error(`Captured PNG has invalid IHDR metadata (${width}x${height}): ${label}`);
+            }
+            sawIhdr = true;
+        } else if (type === 'IDAT' && length > 0) {
+            sawIdat = true;
+        } else if (type === 'IEND') {
+            if (length !== 0) {
+                throw new Error(`Captured PNG has non-empty IEND chunk (${length} bytes): ${label}`);
+            }
+            sawIend = true;
+            offset = crcEnd;
+            break;
+        }
+
+        offset = crcEnd;
+    }
+
+    if (!sawIhdr || !sawIdat || !sawIend) {
+        throw new Error(`Captured PNG is incomplete (IHDR=${sawIhdr}, IDAT=${sawIdat}, IEND=${sawIend}): ${label}`);
+    }
+    if (offset !== content.length) {
+        throw new Error(`Captured PNG has ${content.length - offset} trailing bytes after IEND: ${label}`);
+    }
+
+    return { bytes: content.length, width, height };
+}
 
 function printUsage(stream = process.stdout) {
     stream.write(`Usage:
@@ -210,25 +309,25 @@ function validatePngFile(filePath) {
         throw new Error(`Screenshot file was not created: ${filePath}`);
     }
     const content = fs.readFileSync(filePath);
-    if (content.length < MIN_PNG_BYTES) {
+    try {
+        return validatePngBuffer(content, filePath);
+    } catch (err) {
         fs.rmSync(filePath, { force: true });
-        throw new Error(`Captured screenshot is empty or truncated (${content.length} bytes): ${filePath}`);
+        throw err;
     }
-    if (!content.subarray(0, PNG_SIGNATURE.length).equals(PNG_SIGNATURE)) {
-        fs.rmSync(filePath, { force: true });
-        throw new Error(`Captured screenshot does not have a valid PNG signature: ${filePath}`);
-    }
-    return content.length;
 }
 
 function pickWorkbenchTarget(targets) {
     if (!Array.isArray(targets)) {
         return null;
     }
-    const pages = targets.filter((target) => target && target.type === 'page' && target.webSocketDebuggerUrl);
-    return pages.find((target) => typeof target.url === 'string' && target.url.includes('workbench'))
-        || pages[0]
-        || null;
+    return targets.find((target) =>
+        target
+        && target.type === 'page'
+        && Boolean(target.webSocketDebuggerUrl)
+        && typeof target.url === 'string'
+        && target.url.includes('workbench')
+    ) || null;
 }
 
 function allocateFreePort() {
@@ -400,22 +499,32 @@ function cdpSend(wsUrl, method, params) {
     });
 }
 
+function pickWorkbenchTarget(targets) {
+    if (!Array.isArray(targets)) {
+        return null;
+    }
+    return targets.find((target) =>
+        target
+        && target.type === 'page'
+        && Boolean(target.webSocketDebuggerUrl)
+        && typeof target.url === 'string'
+        && target.url.includes('workbench')
+    ) || null;
+}
+
 async function captureViaCdp(cdpPort, outputPath) {
     if (!cdpPort) return false;
     const targets = await httpGetJson('http://127.0.0.1:' + cdpPort + '/json');
-    const pages = Array.isArray(targets)
-        ? targets.filter((target) => target && target.type === 'page' && target.webSocketDebuggerUrl)
-        : [];
-    const target = pages.find((page) => typeof page.url === 'string' && page.url.includes('workbench')) || pages[0];
+    const target = pickWorkbenchTarget(targets);
     if (!target) {
-        return false;
+        throw new Error('No VS Code workbench CDP page target found');
     }
     const result = await cdpSend(target.webSocketDebuggerUrl, 'Page.captureScreenshot', {
         format: 'png',
         fromSurface: true,
     });
     if (!result || !result.data) {
-        return false;
+        throw new Error('CDP Page.captureScreenshot returned no image data');
     }
     fs.writeFileSync(outputPath, Buffer.from(result.data, 'base64'));
     return true;
@@ -459,26 +568,204 @@ function captureViaOs(outputPath) {
 }
 
 const PNG_SIGNATURE = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
-const MIN_PNG_BYTES = 24;
+const MIN_PNG_BYTES = 33;
+const CRC32_TABLE = (() => {
+    const table = new Uint32Array(256);
+    for (let n = 0; n < 256; n++) {
+        let c = n;
+        for (let k = 0; k < 8; k++) {
+            c = (c & 1) ? (0xedb88320 ^ (c >>> 1)) : (c >>> 1);
+        }
+        table[n] = c >>> 0;
+    }
+    return table;
+})();
+
+function crc32(buffer) {
+    let crc = 0xffffffff;
+    for (let i = 0; i < buffer.length; i++) {
+        crc = CRC32_TABLE[(crc ^ buffer[i]) & 0xff] ^ (crc >>> 8);
+    }
+    return (crc ^ 0xffffffff) >>> 0;
+}
 
 function validatePngFile(filePath) {
     if (!fs.existsSync(filePath)) {
         throw new Error('Screenshot file was not created: ' + filePath);
     }
     const content = fs.readFileSync(filePath);
-    if (content.length < MIN_PNG_BYTES) {
+    const fail = (message) => {
         fs.rmSync(filePath, { force: true });
-        throw new Error('Captured screenshot is empty or truncated (' + content.length + ' bytes): ' + filePath);
+        throw new Error(message + ': ' + filePath);
+    };
+    if (content.length < MIN_PNG_BYTES) {
+        fail('Captured screenshot is empty or truncated (' + content.length + ' bytes)');
     }
     if (!content.subarray(0, PNG_SIGNATURE.length).equals(PNG_SIGNATURE)) {
-        fs.rmSync(filePath, { force: true });
-        throw new Error('Captured screenshot does not have a valid PNG signature: ' + filePath);
+        fail('Captured screenshot does not have a valid PNG signature');
     }
-    return content.length;
+    let offset = PNG_SIGNATURE.length;
+    let width = 0;
+    let height = 0;
+    let sawIhdr = false;
+    let sawIdat = false;
+    let sawIend = false;
+    while (offset < content.length) {
+        if (offset + 12 > content.length) {
+            fail('Captured PNG has truncated chunk header at byte ' + offset);
+        }
+        const length = content.readUInt32BE(offset);
+        const type = content.subarray(offset + 4, offset + 8).toString('ascii');
+        const dataStart = offset + 8;
+        const dataEnd = dataStart + length;
+        const crcEnd = dataEnd + 4;
+        if (crcEnd > content.length) {
+            fail('Captured PNG chunk "' + type + '" extends past EOF');
+        }
+        const expectedCrc = content.readUInt32BE(dataEnd);
+        const actualCrc = crc32(content.subarray(offset + 4, dataEnd));
+        if (expectedCrc !== actualCrc) {
+            fail('Captured PNG chunk "' + type + '" failed CRC32 validation');
+        }
+        if (!sawIhdr) {
+            if (type !== 'IHDR' || length !== 13) {
+                fail('Captured PNG must start with a 13-byte IHDR chunk (got "' + type + '", ' + length + ' bytes)');
+            }
+            width = content.readUInt32BE(dataStart);
+            height = content.readUInt32BE(dataStart + 4);
+            const bitDepth = content[dataStart + 8];
+            const colorType = content[dataStart + 9];
+            const compression = content[dataStart + 10];
+            const filter = content[dataStart + 11];
+            const interlace = content[dataStart + 12];
+            if (width <= 0 || height <= 0
+                || ![1, 2, 4, 8, 16].includes(bitDepth)
+                || ![0, 2, 3, 4, 6].includes(colorType)
+                || compression !== 0
+                || filter !== 0
+                || (interlace !== 0 && interlace !== 1)) {
+                fail('Captured PNG has invalid IHDR metadata (' + width + 'x' + height + ')');
+            }
+            sawIhdr = true;
+        } else if (type === 'IDAT' && length > 0) {
+            sawIdat = true;
+        } else if (type === 'IEND') {
+            if (length !== 0) {
+                fail('Captured PNG has non-empty IEND chunk (' + length + ' bytes)');
+            }
+            sawIend = true;
+            offset = crcEnd;
+            break;
+        }
+        offset = crcEnd;
+    }
+    if (!sawIhdr || !sawIdat || !sawIend) {
+        fail('Captured PNG is incomplete (IHDR=' + sawIhdr + ', IDAT=' + sawIdat + ', IEND=' + sawIend + ')');
+    }
+    if (offset !== content.length) {
+        fail('Captured PNG has ' + (content.length - offset) + ' trailing bytes after IEND');
+    }
+    return { bytes: content.length, width, height };
+}
+
+function buildReadinessExpression(view) {
+    return \`(() => {
+        const docs = [];
+        const visit = (doc) => {
+            if (!doc || docs.includes(doc)) return;
+            docs.push(doc);
+            for (const frame of Array.from(doc.querySelectorAll('iframe'))) {
+                try {
+                    if (frame.contentDocument) visit(frame.contentDocument);
+                } catch {}
+            }
+        };
+        visit(document);
+        const view = \${JSON.stringify(view)};
+        let summary = { matched: false, ready: false, action: null, nodeCount: 0, blockedBy: null };
+        for (const doc of docs) {
+            if (view === 'flow') {
+                const overlay = doc.getElementById('sql-crack-first-run-overlay');
+                if (overlay) {
+                    const btn = overlay.querySelector('button');
+                    if (btn) btn.click();
+                    return { matched: true, ready: false, action: 'dismissed-onboarding', nodeCount: 0, blockedBy: 'first-run-overlay' };
+                }
+                const nodes = doc.querySelectorAll('svg g.nodes g.node').length;
+                if (nodes > 0) {
+                    return { matched: true, ready: true, action: null, nodeCount: nodes, blockedBy: null };
+                }
+                if (doc.getElementById('graph-container') || doc.getElementById('sql-crack-toolbar')) {
+                    summary = { matched: true, ready: false, action: null, nodeCount: 0, blockedBy: 'rendering-flow' };
+                }
+            } else if (view === 'workspace') {
+                const startBtn = doc.getElementById('manual-refresh-btn');
+                if (startBtn) {
+                    startBtn.click();
+                    return { matched: true, ready: false, action: 'clicked-start-analysis', nodeCount: 0, blockedBy: 'manual-start' };
+                }
+                if (doc.querySelector('.loader-container')) {
+                    return { matched: true, ready: false, action: null, nodeCount: 0, blockedBy: 'loading' };
+                }
+                const nodes = doc.querySelectorAll('#graph-svg g.node, .lineage-graph-svg g.node').length;
+                if (nodes > 0) {
+                    return { matched: true, ready: true, action: null, nodeCount: nodes, blockedBy: null };
+                }
+                if (doc.getElementById('graph-svg') || doc.querySelector('.workspace-container')) {
+                    summary = { matched: true, ready: false, action: null, nodeCount: 0, blockedBy: 'rendering-workspace' };
+                }
+            }
+        }
+        return summary;
+    })()\`;
+}
+
+async function waitForRenderedVisualization(cdpPort, view, timeoutMs) {
+    if (!cdpPort) return null;
+    const deadline = Date.now() + timeoutMs;
+    const expression = buildReadinessExpression(view);
+    let lastState = { matched: false, ready: false, action: null, nodeCount: 0, blockedBy: 'no-webview-target' };
+
+    while (Date.now() < deadline) {
+        try {
+            const targets = await httpGetJson('http://127.0.0.1:' + cdpPort + '/json');
+            const webviewTargets = Array.isArray(targets)
+                ? targets.filter((t) =>
+                    t && t.webSocketDebuggerUrl && typeof t.url === 'string'
+                    && (t.url.includes('vscode-webview') || t.url.includes('vscode-cdn') || t.url.includes('workbench'))
+                )
+                : [];
+            for (const target of webviewTargets) {
+                try {
+                    const evalResult = await cdpSend(target.webSocketDebuggerUrl, 'Runtime.evaluate', {
+                        expression,
+                        returnByValue: true,
+                    });
+                    const value = evalResult && evalResult.result ? evalResult.result.value : null;
+                    if (value && value.matched) {
+                        lastState = value;
+                        if (value.ready) {
+                            return value;
+                        }
+                    }
+                } catch {
+                    // Target may have navigated or closed while polling.
+                }
+            }
+        } catch (err) {
+            lastState = { matched: false, ready: false, action: null, nodeCount: 0, blockedBy: err instanceof Error ? err.message : String(err) };
+        }
+        await sleep(100);
+    }
+
+    throw new Error(
+        'Visualization "' + view + '" did not render ready graph nodes within ' + timeoutMs + 'ms '
+        + '(lastState=' + JSON.stringify(lastState) + ')'
+    );
 }
 
 async function captureScreenshot(cdpPort, outputPath, allowDesktopCapture) {
-    let cdpFailureReason = 'CDP port was not configured or no workbench target was available';
+    let cdpFailureReason = 'CDP port was not configured';
     try {
         if (await captureViaCdp(cdpPort, outputPath)) {
             return 'cdp';
@@ -497,20 +784,27 @@ async function captureScreenshot(cdpPort, outputPath, allowDesktopCapture) {
     return captureViaOs(outputPath);
 }
 
+function findActiveWebviewTab(expectedLabel) {
+    for (const group of vscode.window.tabGroups.all) {
+        for (const tab of group.tabs) {
+            if (tab.input instanceof vscode.TabInputWebview
+                && tab.isActive === true
+                && (!expectedLabel || (typeof tab.label === 'string' && tab.label.includes(expectedLabel)))) {
+                return tab;
+            }
+        }
+    }
+    return null;
+}
+
 async function waitForActiveWebviewTab(expectedLabel, timeoutMs) {
     const deadline = Date.now() + timeoutMs;
     while (Date.now() < deadline) {
-        const found = vscode.window.tabGroups.all.some((group) =>
-            group.tabs.some((tab) =>
-                tab.input instanceof vscode.TabInputWebview
-                && tab.isActive === true
-                && (!expectedLabel || (typeof tab.label === 'string' && tab.label.includes(expectedLabel)))
-            )
-        );
-        if (found) return true;
+        const tab = findActiveWebviewTab(expectedLabel);
+        if (tab) return tab;
         await sleep(50);
     }
-    return false;
+    return null;
 }
 
 exports.run = async () => {
@@ -531,6 +825,7 @@ exports.run = async () => {
 
     const sqlCrackConfig = vscode.workspace.getConfiguration('sqlCrack');
     await sqlCrackConfig.update('advanced.defaultTheme', 'auto', vscode.ConfigurationTarget.Global);
+    await sqlCrackConfig.update('workspaceAutoIndexThreshold', 500, vscode.ConfigurationTarget.Global);
     if (config.dialect) {
         await sqlCrackConfig.update('autoDetectDialect', false, vscode.ConfigurationTarget.Global);
         await sqlCrackConfig.update('defaultDialect', config.dialect, vscode.ConfigurationTarget.Global);
@@ -544,6 +839,19 @@ exports.run = async () => {
     const results = [];
     const flowTimeoutMs = typeof config.tabTimeoutMs === 'number' ? config.tabTimeoutMs : 10000;
     const workspaceTimeoutMs = typeof config.tabTimeoutMs === 'number' ? config.tabTimeoutMs : 15000;
+    const renderTimeoutMs = typeof config.renderTimeoutMs === 'number' ? config.renderTimeoutMs : 20000;
+    const hasFlowShots = Array.isArray(config.shots) && config.shots.some((s) => s.view === 'flow');
+
+    // Warm-open and close SQL Flow once on a fresh profile so VisualizationPanel marks
+    // first-run onboarding as seen before the real screenshots are captured.
+    if (hasFlowShots && typeof vscode.window.tabGroups.close === 'function') {
+        await vscode.commands.executeCommand('sql-crack.visualize');
+        const initialFlowTab = await waitForActiveWebviewTab('SQL Flow', flowTimeoutMs);
+        if (initialFlowTab) {
+            await vscode.window.tabGroups.close(initialFlowTab, true);
+            await sleep(Math.min(200, config.waitMs));
+        }
+    }
 
     for (const shot of config.shots) {
         await workbenchConfig.update('colorTheme', shot.themeName, vscode.ConfigurationTarget.Global);
@@ -564,13 +872,17 @@ exports.run = async () => {
             }
         }
 
+        if (config.cdpPort) {
+            await waitForRenderedVisualization(config.cdpPort, shot.view, renderTimeoutMs);
+        }
+
         await sleep(config.waitMs);
         fs.rmSync(shot.outputPath, { force: true });
         const method = await captureScreenshot(config.cdpPort, shot.outputPath, Boolean(config.allowDesktopCapture));
-        const bytes = validatePngFile(shot.outputPath);
-        const entry = { ...shot, method, bytes };
+        const { bytes, width, height } = validatePngFile(shot.outputPath);
+        const entry = { ...shot, method, bytes, width, height };
         results.push(entry);
-        console.log('[drive-vscode] Captured ' + shot.filename + ' (' + bytes + ' bytes via ' + method + ')');
+        console.log('[drive-vscode] Captured ' + shot.filename + ' (' + width + 'x' + height + ', ' + bytes + ' bytes via ' + method + ')');
     }
 
     const manifestPath = path.join(config.outDir, 'manifest.json');
@@ -621,6 +933,7 @@ async function runDrive(options) {
             'window.restoreWindows': 'none',
             'telemetry.telemetryLevel': 'off',
             'sqlCrack.advanced.defaultTheme': 'auto',
+            'sqlCrack.workspaceAutoIndexThreshold': 500,
         }, null, 2));
 
         fs.writeFileSync(driverPath, buildDriverSource(), 'utf8');
@@ -700,6 +1013,7 @@ module.exports = {
     resolveThemeName,
     slugify,
     buildPlan,
+    validatePngBuffer,
     validatePngFile,
     pickWorkbenchTarget,
     buildDriverSource,
