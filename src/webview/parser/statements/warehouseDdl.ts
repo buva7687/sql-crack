@@ -216,8 +216,8 @@ function findTopLevelKeywordIndex(maskedSql: string, keyword: string, startIndex
     return -1;
 }
 
-function extractParenthesizedSection(sql: string, searchToken: string): string | null {
-    const masked = maskStringsAndComments(sql);
+function extractParenthesizedSection(sql: string, searchToken: string, dialect?: ParserContext['dialect']): string | null {
+    const masked = maskStringsAndComments(sql, dialect);
     const tokenIndex = findTopLevelKeywordIndex(masked, searchToken);
     if (tokenIndex === -1) {
         return null;
@@ -393,7 +393,7 @@ function tryParseHiveExternalTable(args: TryParseWarehouseDdlArgs): ParseResult 
     const locationMatch = stripped.match(/\bLOCATION\s+(['"])(.+?)\1/i);
     const storedAsMatch = stripped.match(/\bSTORED\s+AS\s+([A-Z_]+)/i);
     const rowFormatMatch = stripped.match(/\bROW\s+FORMAT\s+([A-Z\s]+)/i);
-    const tblProperties = extractParenthesizedSection(stripped, 'TBLPROPERTIES');
+    const tblProperties = extractParenthesizedSection(stripped, 'TBLPROPERTIES', context.dialect);
 
     const columnCount = columnSection ? splitTopLevelComma(columnSection).length : 0;
     const details = [
@@ -466,7 +466,7 @@ function tryParseBigQueryExternalTable(args: TryParseWarehouseDdlArgs): ParseRes
     }
 
     const tableName = normalizeIdentifier(match[1]);
-    const optionsBlock = extractParenthesizedSection(stripped, 'OPTIONS');
+    const optionsBlock = extractParenthesizedSection(stripped, 'OPTIONS', context.dialect);
     const optionList = optionsBlock ? parseAssignmentOptions(optionsBlock) : [];
     const formatMatch = optionsBlock?.match(/\bformat\s*=\s*(['"])(.+?)\1/i);
     const urisMatch = optionsBlock?.match(/\buris\s*=\s*\[([\s\S]+?)\]/i);
@@ -501,7 +501,7 @@ function tryParseTrinoCreateTableWith(args: TryParseWarehouseDdlArgs): ParseResu
     }
 
     const tableName = normalizeIdentifier(match[1]);
-    const withBlock = extractParenthesizedSection(stripped, 'WITH');
+    const withBlock = extractParenthesizedSection(stripped, 'WITH', context.dialect);
     if (!withBlock) {
         return null;
     }

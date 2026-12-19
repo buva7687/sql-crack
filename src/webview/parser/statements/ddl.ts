@@ -753,9 +753,9 @@ const SESSION_COMMAND_PATTERNS: Array<{
     { pattern: /^\/\*[\s\S]*\*\/$/i, type: 'COMMENT', description: () => 'SQL block comment' },
 ];
 
-function hasEmbeddedDataStatement(sql: string): boolean {
+function hasEmbeddedDataStatement(sql: string, dialect: ParserContext['dialect']): boolean {
     if (!/^(?:EXPLAIN|BEGIN|DECLARE|EXEC(?:UTE)?|PRINT|USE|COMMIT|ROLLBACK)\b/i.test(sql)) { return false; }
-    return containsDataStatement(maskStringsAndComments(sql));
+    return containsDataStatement(maskStringsAndComments(sql, dialect));
 }
 
 export function tryParseSessionCommand(
@@ -764,7 +764,7 @@ export function tryParseSessionCommand(
     genId: (prefix: string) => string
 ): ParseResult | null {
     const trimmedSql = stripLeadingComments(sql);
-    if (hasEmbeddedDataStatement(trimmedSql)) { return null; }
+    if (hasEmbeddedDataStatement(trimmedSql, context.dialect)) { return null; }
 
     for (const cmd of SESSION_COMMAND_PATTERNS) {
         const match = trimmedSql.match(cmd.pattern);
@@ -808,7 +808,7 @@ export function tryParseSessionCommand(
 
 export function getSessionCommandInfo(sql: string, dialect: SqlDialect): { type: string; description: string } | null {
     const trimmedSql = stripLeadingComments(sql);
-    if (hasEmbeddedDataStatement(trimmedSql)) { return null; }
+    if (hasEmbeddedDataStatement(trimmedSql, dialect)) { return null; }
 
     for (const cmd of SESSION_COMMAND_PATTERNS) {
         const match = trimmedSql.match(cmd.pattern);

@@ -84,6 +84,49 @@ function hasPostgresDollarQuoteLiteral(sql: string): boolean {
     return false;
 }
 
+function hasBacktickIdentifier(sql: string): boolean {
+    const stripped = maskSqlCommentsPreservingPositions(sql, {
+        ...DEFAULT_AGNOSTIC_LEXING,
+        maskStringLiterals: true,
+    });
+    for (let i = 0; i < stripped.length; i++) {
+        const ch = stripped[i];
+        if (ch === '"' || ch === '[') {
+            const closing = ch === '[' ? ']' : '"';
+            i++;
+            while (i < stripped.length) {
+                if (stripped[i] === closing) {
+                    if (stripped[i + 1] === closing) {
+                        i += 2;
+                        continue;
+                    }
+                    break;
+                }
+                i++;
+            }
+            continue;
+        }
+        if (ch === '`') {
+            const start = i + 1;
+            i++;
+            while (i < stripped.length) {
+                if (stripped[i] === '`') {
+                    if (stripped[i + 1] === '`') {
+                        i += 2;
+                        continue;
+                    }
+                    if (/^[\w-]+$/.test(stripped.slice(start, i))) {
+                        return true;
+                    }
+                    break;
+                }
+                i++;
+            }
+        }
+    }
+    return false;
+}
+
 export function detectDialectSyntaxPatterns(sql: string): {
     hasSnowflakePathOperator: boolean;
     hasFlatten: boolean;
@@ -162,10 +205,6 @@ export function detectDialectSyntaxPatterns(sql: string): {
     hasSemiOrAntiJoin: boolean;
 } {
     const maskedSql = maskStringsAndComments(sql);
-    const identifierPreservingMaskedSql = maskSqlCommentsPreservingPositions(sql, {
-        ...DEFAULT_AGNOSTIC_LEXING,
-        maskStringLiterals: true,
-    });
     return {
         // Snowflake path syntax attaches ':' to the left-hand expression.
         // Allowing whitespace before ':' makes `SELECT :bind_name` look like
@@ -186,7 +225,7 @@ export function detectDialectSyntaxPatterns(sql: string): {
         hasPostgresAtTimeZone: /\bAT\s+TIME\s+ZONE\b/i.test(maskedSql),
         hasPostgresDollarQuotes: hasPostgresDollarQuoteLiteral(sql),
         hasPostgresJsonOperators: /#>|\?&|\?\|/.test(maskedSql),
-        hasMysqlBackticks: /`[\w-]+`/.test(identifierPreservingMaskedSql),
+        hasMysqlBackticks: hasBacktickIdentifier(sql),
         hasMysqlGroupByRollup: /GROUP BY.*WITH ROLLUP/i.test(maskedSql),
         hasMysqlDual: /FROM\s+DUAL/i.test(maskedSql),
         hasTSqlApply: /\b(CROSS|OUTER)\s+APPLY\b/i.test(maskedSql),

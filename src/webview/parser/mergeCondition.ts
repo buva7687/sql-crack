@@ -1,3 +1,5 @@
+import type { SqlDialect } from '../types';
+import { DEFAULT_AGNOSTIC_LEXING, getDialectLexingOptions } from '../../shared';
 import { maskStringsAndComments } from './dialects/preprocessing';
 
 function isIdentifierCharacter(char: string | undefined): boolean {
@@ -20,32 +22,11 @@ function matchesKeyword(sql: string, index: number, keyword: string): boolean {
  * the statement is not necessarily the MERGE predicate. At depth zero the
  * MERGE predicate is the last ON before WHEN [NOT] MATCHED.
  */
-export function extractMergeOnCondition(sql: string): string | null {
-    const maskedCharacters = maskStringsAndComments(sql).split('');
-    for (let index = 0; index < maskedCharacters.length; index++) {
-        const opening = maskedCharacters[index];
-        if (opening !== '`' && opening !== '[') {
-            continue;
-        }
-
-        const closing = opening === '[' ? ']' : '`';
-        maskedCharacters[index] = ' ';
-        index++;
-        while (index < maskedCharacters.length) {
-            if (maskedCharacters[index] === closing) {
-                maskedCharacters[index] = ' ';
-                if (maskedCharacters[index + 1] === closing) {
-                    maskedCharacters[index + 1] = ' ';
-                    index += 2;
-                    continue;
-                }
-                break;
-            }
-            maskedCharacters[index] = ' ';
-            index++;
-        }
-    }
-    const masked = maskedCharacters.join('');
+export function extractMergeOnCondition(sql: string, dialect?: SqlDialect): string | null {
+    const lexing = dialect
+        ? getDialectLexingOptions(dialect, { bracketIdentifiers: true })
+        : { ...DEFAULT_AGNOSTIC_LEXING, bracketIdentifiers: true };
+    const masked = maskStringsAndComments(sql, lexing);
     const usingMatch = /\bUSING\b/i.exec(masked);
     if (!usingMatch) {
         return null;

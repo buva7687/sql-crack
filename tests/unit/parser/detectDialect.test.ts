@@ -450,4 +450,11 @@ describe('detectDialect', () => {
         const sql = 'CREATE FUNCTION f() RETURNS int AS $$ SELECT 1; $$ LANGUAGE sql';
         expect(detectDialect(sql).dialect).toBe('PostgreSQL');
     });
+
+    it('ignores backticks inside double-quoted identifiers, single-quoted strings, and bracketed identifiers', () => {
+        expect(detectDialect('SELECT "`col`" FROM t;').scores.MySQL || 0).toBe(0);
+        expect(detectDialect("SELECT '`col`' FROM t;").scores.MySQL || 0).toBe(0);
+        expect(detectDialect('SELECT [`col`] FROM t;').scores.MySQL || 0).toBe(0);
+        expect(detectDialect('SELECT `col` FROM `t`;').scores.MySQL).toBe(1);
+    });
 });

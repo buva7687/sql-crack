@@ -1180,7 +1180,7 @@ export function rewriteGroupingSets(sql: string, dialect?: SqlDialect): string |
         const clauseEnd = findGroupByClauseEnd(masked, clauseStart);
         const clauseSql = sql.substring(clauseStart, clauseEnd);
         const clauseMasked = masked.substring(clauseStart, clauseEnd);
-        const rewrittenClause = rewriteGroupingSetsClause(clauseSql, clauseMasked);
+        const rewrittenClause = rewriteGroupingSetsClause(clauseSql, clauseMasked, dialect);
         if (rewrittenClause === null) {
             continue;
         }
@@ -1313,7 +1313,7 @@ export function getUnsafeNestedCteReason(sql: string, dialect?: SqlDialect): str
     return null;
 }
 
-function rewriteGroupingSetsClause(clauseSql: string, clauseMasked: string): string | null {
+function rewriteGroupingSetsClause(clauseSql: string, clauseMasked: string, dialect?: SqlDialect): string | null {
     const groupingSetsRegex = /\bGROUPING\s+SETS\s*\(/gi;
     const extractedGroupingColumns: string[] = [];
     const clauseFragments: string[] = [];
@@ -1331,7 +1331,7 @@ function rewriteGroupingSetsClause(clauseSql: string, clauseMasked: string): str
         changed = true;
         clauseFragments.push(clauseSql.substring(cursor, match.index));
         const groupingSetsBody = clauseSql.substring(openParenPos + 1, closeParenPos);
-        extractedGroupingColumns.push(...extractGroupingSetsColumns(groupingSetsBody));
+        extractedGroupingColumns.push(...extractGroupingSetsColumns(groupingSetsBody, dialect));
         cursor = closeParenPos + 1;
 
         groupingSetsRegex.lastIndex = closeParenPos + 1;
@@ -1343,7 +1343,7 @@ function rewriteGroupingSetsClause(clauseSql: string, clauseMasked: string): str
 
     clauseFragments.push(clauseSql.substring(cursor));
     const mergedParts = [
-        ...clauseFragments.flatMap(fragment => splitTopLevelComma(fragment)),
+        ...clauseFragments.flatMap(fragment => splitTopLevelComma(fragment, dialect)),
         ...extractedGroupingColumns,
     ]
         .map(part => part.trim())
@@ -1362,10 +1362,10 @@ function rewriteGroupingSetsClause(clauseSql: string, clauseMasked: string): str
     return dedupedParts.join(', ');
 }
 
-function extractGroupingSetsColumns(groupingSetsBody: string): string[] {
+function extractGroupingSetsColumns(groupingSetsBody: string, dialect?: SqlDialect): string[] {
     const columns: string[] = [];
     const seen = new Set<string>();
-    const groupingItems = splitTopLevelComma(groupingSetsBody)
+    const groupingItems = splitTopLevelComma(groupingSetsBody, dialect)
         .map(item => item.trim())
         .filter(Boolean);
 
@@ -1373,7 +1373,7 @@ function extractGroupingSetsColumns(groupingSetsBody: string): string[] {
         let values: string[];
         if (groupingItem.startsWith('(') && groupingItem.endsWith(')')) {
             const inner = groupingItem.slice(1, -1);
-            values = splitTopLevelComma(inner);
+            values = splitTopLevelComma(inner, dialect);
         } else {
             values = [groupingItem];
         }
@@ -1399,8 +1399,8 @@ function normalizeSqlExpression(expression: string): string {
     return expression.replace(/\s+/g, ' ').trim().toLowerCase();
 }
 
-function splitTopLevelComma(value: string): string[] {
-    const masked = maskStringsAndComments(value);
+function splitTopLevelComma(value: string, dialect?: SqlDialect): string[] {
+    const masked = maskStringsAndComments(value, dialect);
     const parts: string[] = [];
     let depth = 0;
     let segmentStart = 0;
