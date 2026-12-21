@@ -117,6 +117,7 @@ function runGeneratedDriver(options: {
     onExecFileSync?: (cmd: string, args: string[]) => void;
     onConfigUpdate?: (section: string, key: string, value: unknown) => void;
     onTabClose?: (label: string) => void;
+    onCommand?: (command: string) => void;
     mockCdp?: {
         targets: Array<Record<string, unknown>>;
         onCommand: (targetPath: string, method: string, params: Record<string, unknown>) => unknown;
@@ -157,7 +158,9 @@ function runGeneratedDriver(options: {
             },
         },
         commands: {
-            executeCommand: async () => undefined,
+            executeCommand: async (command: string) => {
+                options.onCommand?.(command);
+            },
         },
     };
     const mockChildProcess = {
@@ -482,11 +485,13 @@ describe('scripts/drive-vscode.js', () => {
             }
         });
 
-        it('sets auto-index threshold, dismisses onboarding, waits for rendered graph via CDP, and validates PNG output', async () => {
+        it('sets auto-index threshold, closes sidebars/notifications, isolates views, fits graph via CDP, and validates PNG output', async () => {
             const outDir = fs.mkdtempSync(path.join(os.tmpdir(), 'sql-crack-drive-cdp-ok-'));
             const configUpdates: Array<{ section: string; key: string; value: unknown }> = [];
             const closedTabs: string[] = [];
-            let evalCount = 0;
+            const executedCommands: string[] = [];
+            let readinessPolls = 0;
+            let fitCalls = 0;
 
             try {
                 await runGeneratedDriver({
@@ -516,6 +521,7 @@ describe('scripts/drive-vscode.js', () => {
                     ],
                     onConfigUpdate: (section, key, value) => configUpdates.push({ section, key, value }),
                     onTabClose: (label) => closedTabs.push(label),
+                    onCommand: (command) => executedCommands.push(command),
                     mockCdp: {
                         targets: [
                             {
@@ -529,16 +535,21 @@ describe('scripts/drive-vscode.js', () => {
                                 webSocketDebuggerUrl: 'ws://127.0.0.1:9222/webview',
                             },
                         ],
-                        onCommand: (targetPath, method) => {
+                        onCommand: (targetPath, method, params) => {
                             if (method === 'Runtime.evaluate') {
                                 if (targetPath !== '/webview') {
-                                    return { result: { value: { matched: false, ready: false } } };
+                                    return { result: { value: { matched: false, ready: false, fitted: false } } };
                                 }
-                                evalCount++;
+                                const expr = String(params.expression || '');
+                                if (expr.includes('Fit to view') || expr.includes('btn-zoom-fit')) {
+                                    fitCalls++;
+                                    return { result: { value: { fitted: true, trigger: 'button' } } };
+                                }
+                                readinessPolls++;
                                 // First poll sees onboarding / Start Analysis; second poll sees rendered graph nodes.
                                 return {
                                     result: {
-                                        value: evalCount === 1
+                                        value: readinessPolls === 1
                                             ? { matched: true, ready: false, action: 'clicked-start-analysis', nodeCount: 0, blockedBy: 'manual-start' }
                                             : { matched: true, ready: true, action: null, nodeCount: 5, blockedBy: null },
                                     },
@@ -557,8 +568,22 @@ describe('scripts/drive-vscode.js', () => {
                     key: 'workspaceAutoIndexThreshold',
                     value: 500,
                 });
-                expect(closedTabs).toEqual(['SQL Flow']);
-                expect(evalCount).toBeGreaterThanOrEqual(2);
+                expect(configUpdates).toContainEqual({
+                    section: 'sqlCrack',
+                    key: 'viewLocation',
+                    value: 'tab',
+                });
+                expect(executedCommands).toEqual(expect.arrayContaining([
+                    'workbench.action.closeSidebar',
+                    'workbench.action.closeAuxiliaryBar',
+                    'workbench.action.closePanel',
+                    'notifications.clearAll',
+                    'workbench.action.closeMessages',
+                ]));
+                // Warm-open closes SQL Flow, flow shot closes Workspace, workspace shot closes SQL Flow.
+                expect(closedTabs).toEqual(['SQL Flow', 'Workspace Dependencies', 'SQL Flow']);
+                expect(readinessPolls).toBeGreaterThanOrEqual(2);
+                expect(fitCalls).toBe(2);
 
                 const manifest = JSON.parse(fs.readFileSync(path.join(outDir, 'manifest.json'), 'utf8'));
                 expect(manifest.screenshots).toEqual([

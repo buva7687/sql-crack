@@ -764,6 +764,114 @@ async function waitForRenderedVisualization(cdpPort, view, timeoutMs) {
     );
 }
 
+function buildFitGraphExpression(view) {
+    return \`(() => {
+        const docs = [];
+        const visit = (doc) => {
+            if (!doc || docs.includes(doc)) return;
+            docs.push(doc);
+            for (const frame of Array.from(doc.querySelectorAll('iframe'))) {
+                try {
+                    if (frame.contentDocument) visit(frame.contentDocument);
+                } catch {}
+            }
+        };
+        visit(document);
+        const view = \${JSON.stringify(view)};
+        for (const doc of docs) {
+            if (view === 'flow') {
+                const fitBtn = doc.querySelector('button[aria-label="Fit to view"]');
+                if (fitBtn) {
+                    fitBtn.click();
+                    return { fitted: true, trigger: 'button' };
+                }
+                if (doc.querySelector('svg g.nodes g.node')) {
+                    doc.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+                    return { fitted: true, trigger: 'escape' };
+                }
+            } else if (view === 'workspace') {
+                const fitBtn = doc.getElementById('btn-zoom-fit')
+                    || doc.getElementById('lineage-zoom-fit')
+                    || doc.querySelector('button[aria-label="Fit graph to screen"]');
+                if (fitBtn) {
+                    fitBtn.click();
+                    return { fitted: true, trigger: 'button' };
+                }
+            }
+        }
+        return { fitted: false, trigger: null };
+    })()\`;
+}
+
+async function fitRenderedVisualization(cdpPort, view) {
+    if (!cdpPort) return false;
+    const expression = buildFitGraphExpression(view);
+    try {
+        const targets = await httpGetJson('http://127.0.0.1:' + cdpPort + '/json');
+        const webviewTargets = Array.isArray(targets)
+            ? targets.filter((t) =>
+                t && t.webSocketDebuggerUrl && typeof t.url === 'string'
+                && (t.url.includes('vscode-webview') || t.url.includes('vscode-cdn') || t.url.includes('workbench'))
+            )
+            : [];
+        for (const target of webviewTargets) {
+            try {
+                const evalResult = await cdpSend(target.webSocketDebuggerUrl, 'Runtime.evaluate', {
+                    expression,
+                    returnByValue: true,
+                });
+                const value = evalResult && evalResult.result ? evalResult.result.value : null;
+                if (value && value.fitted) {
+                    return true;
+                }
+            } catch {
+                // Target may not own the active visualization.
+            }
+        }
+    } catch {
+        // Fit is best-effort after readiness is already verified.
+    }
+    return false;
+}
+
+async function safeExecuteCommand(command) {
+    try {
+        await vscode.commands.executeCommand(command);
+    } catch {
+        // Ignore commands unavailable in older VS Code builds.
+    }
+}
+
+async function prepareCleanWorkbench() {
+    await safeExecuteCommand('workbench.action.closeSidebar');
+    await safeExecuteCommand('workbench.action.closeAuxiliaryBar');
+    await safeExecuteCommand('workbench.action.closePanel');
+    await safeExecuteCommand('notifications.clearAll');
+    await safeExecuteCommand('workbench.action.closeMessages');
+}
+
+async function closeWebviewTabs(labelFragment) {
+    if (typeof vscode.window.tabGroups.close !== 'function') {
+        return;
+    }
+    const toClose = [];
+    for (const group of vscode.window.tabGroups.all) {
+        for (const tab of group.tabs) {
+            if (tab.input instanceof vscode.TabInputWebview
+                && (!labelFragment || (typeof tab.label === 'string' && tab.label.includes(labelFragment)))) {
+                toClose.push(tab);
+            }
+        }
+    }
+    for (const tab of toClose) {
+        try {
+            await vscode.window.tabGroups.close(tab, true);
+        } catch {
+            // Tab may already be closed.
+        }
+    }
+}
+
 async function captureScreenshot(cdpPort, outputPath, allowDesktopCapture) {
     let cdpFailureReason = 'CDP port was not configured';
     try {
@@ -825,11 +933,14 @@ exports.run = async () => {
 
     const sqlCrackConfig = vscode.workspace.getConfiguration('sqlCrack');
     await sqlCrackConfig.update('advanced.defaultTheme', 'auto', vscode.ConfigurationTarget.Global);
+    await sqlCrackConfig.update('viewLocation', 'tab', vscode.ConfigurationTarget.Global);
     await sqlCrackConfig.update('workspaceAutoIndexThreshold', 500, vscode.ConfigurationTarget.Global);
     if (config.dialect) {
         await sqlCrackConfig.update('autoDetectDialect', false, vscode.ConfigurationTarget.Global);
         await sqlCrackConfig.update('defaultDialect', config.dialect, vscode.ConfigurationTarget.Global);
     }
+
+    await prepareCleanWorkbench();
 
     const document = await vscode.workspace.openTextDocument(vscode.Uri.file(config.file));
     await vscode.window.showTextDocument(document, { preview: false });
@@ -855,9 +966,11 @@ exports.run = async () => {
 
     for (const shot of config.shots) {
         await workbenchConfig.update('colorTheme', shot.themeName, vscode.ConfigurationTarget.Global);
-        await sleep(Math.min(400, config.waitMs));
+        await prepareCleanWorkbench();
+        await sleep(Math.min(300, config.waitMs));
 
         if (shot.view === 'flow') {
+            await closeWebviewTabs('Workspace');
             await vscode.window.showTextDocument(document, { preview: false, viewColumn: vscode.ViewColumn.One });
             await vscode.commands.executeCommand('sql-crack.visualize');
             const opened = await waitForActiveWebviewTab('SQL Flow', flowTimeoutMs);
@@ -865,6 +978,7 @@ exports.run = async () => {
                 throw new Error('SQL Flow webview tab did not open and become active within ' + flowTimeoutMs + 'ms for ' + shot.filename);
             }
         } else if (shot.view === 'workspace') {
+            await closeWebviewTabs('SQL Flow');
             await vscode.commands.executeCommand('sql-crack.analyzeWorkspace');
             const opened = await waitForActiveWebviewTab('Workspace', workspaceTimeoutMs);
             if (!opened) {
@@ -872,11 +986,17 @@ exports.run = async () => {
             }
         }
 
+        // Re-clear any chrome/toasts opened alongside the view, wait for layout, then fit graph.
+        await prepareCleanWorkbench();
         if (config.cdpPort) {
             await waitForRenderedVisualization(config.cdpPort, shot.view, renderTimeoutMs);
+            await sleep(Math.min(250, config.waitMs));
+            await fitRenderedVisualization(config.cdpPort, shot.view);
         }
 
         await sleep(config.waitMs);
+        await safeExecuteCommand('notifications.clearAll');
+        await safeExecuteCommand('workbench.action.closeMessages');
         fs.rmSync(shot.outputPath, { force: true });
         const method = await captureScreenshot(config.cdpPort, shot.outputPath, Boolean(config.allowDesktopCapture));
         const { bytes, width, height } = validatePngFile(shot.outputPath);
@@ -930,9 +1050,12 @@ async function runDrive(options) {
         fs.writeFileSync(path.join(profileDir, 'User', 'settings.json'), JSON.stringify({
             'workbench.startupEditor': 'none',
             'workbench.tips.enabled': false,
+            'workbench.secondarySideBar.defaultVisibility': 'hidden',
+            'chat.commandCenter.enabled': false,
             'window.restoreWindows': 'none',
             'telemetry.telemetryLevel': 'off',
             'sqlCrack.advanced.defaultTheme': 'auto',
+            'sqlCrack.viewLocation': 'tab',
             'sqlCrack.workspaceAutoIndexThreshold': 500,
         }, null, 2));
 
