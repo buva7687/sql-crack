@@ -10,7 +10,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Fixed
 
 - **Databricks `LATERAL VIEW` navigation**: Cmd/Ctrl+click on a `LATERAL VIEW` or `LATERAL VIEW OUTER` join node now jumps to its clause. These nodes had no source line, and in queries that mixed them with regular joins they took the next `JOIN`'s line, so the joins after them jumped to the wrong line or nowhere. Lateral views inside CTE bodies are covered too.
+- **Backslash-escaped quotes in SQL Flow preprocessing**: Queries with backslash-escaped single quotes (such as `'it\'s'`) before nested CTEs or Snowflake `QUALIFY` clauses now keep their real source tables instead of misreading the following SQL in MySQL, MariaDB, BigQuery, Snowflake, Databricks, Hive, and Redshift.
 - **Test timing lint rule**: `local/no-wall-clock-timing` now also catches timing through a helper parameter (`elapsedSince(t0)`), a closure written before `beforeEach` sets its start, a start that a branch might overwrite, and `new Date()` readings. Fixture date math such as `Date.now() - DAY` and `new Date('2024-01-01').getTime()` stays allowed.
+
+### Changed
+
+- Unified dialect SQL lexing rules in `DialectProfile`, removed duplicate comment/string maskers and remaining unused SQL Flow/Workspace code, and wired UI component disposers into webview teardown. No intended behavior change for valid queries.
 
 ## [1.1.0] - 2026-12-17
 
