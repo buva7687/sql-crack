@@ -485,6 +485,29 @@ describe('scripts/drive-vscode.js', () => {
             }
         });
 
+        it('waits for the Workspace welcome overlay to disappear even when nodes exist behind it', () => {
+            const buildReadiness = new Function('require', 'exports',
+                driveVscode.buildDriverSource() + '\nreturn buildReadinessExpression;'
+            )((id: string) => id === 'vscode' ? {} : require(id), {});
+            const poll = new Function('document', 'return ' + buildReadiness('workspace'));
+            let hidden = false;
+            const click = jest.fn();
+            const overlay = {
+                getAttribute: (name: string) => name === 'aria-hidden' ? String(hidden) : null,
+                querySelector: (selector: string) => selector === '[data-graph-action="dismiss-welcome"]' ? { click } : null,
+            };
+            const doc = {
+                getElementById: (id: string) => id === 'graph-empty-overlay' ? overlay : null,
+                querySelector: () => null,
+                querySelectorAll: (selector: string) => selector.includes('#graph-svg') ? [{}, {}, {}] : [],
+            };
+            expect(poll(doc).ready).toBe(false);
+            expect(click).toHaveBeenCalledTimes(1);
+            hidden = true;
+            expect(poll(doc)).toMatchObject({ ready: true, nodeCount: 3 });
+            expect(click).toHaveBeenCalledTimes(1);
+        });
+
         it('sets auto-index threshold, closes sidebars/notifications, isolates views, fits graph via CDP, and validates PNG output', async () => {
             const outDir = fs.mkdtempSync(path.join(os.tmpdir(), 'sql-crack-drive-cdp-ok-'));
             const configUpdates: Array<{ section: string; key: string; value: unknown }> = [];
@@ -574,6 +597,7 @@ describe('scripts/drive-vscode.js', () => {
                     value: 'tab',
                 });
                 expect(executedCommands).toEqual(expect.arrayContaining([
+                    'workbench.action.editorLayoutSingle',
                     'workbench.action.closeSidebar',
                     'workbench.action.closeAuxiliaryBar',
                     'workbench.action.closePanel',

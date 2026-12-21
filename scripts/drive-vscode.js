@@ -707,6 +707,17 @@ function buildReadinessExpression(view) {
                 if (doc.querySelector('.loader-container')) {
                     return { matched: true, ready: false, action: null, nodeCount: 0, blockedBy: 'loading' };
                 }
+                // The graph is already mounted behind the first-run welcome screen.
+                const overlay = doc.getElementById('graph-empty-overlay');
+                if (overlay && overlay.getAttribute('aria-hidden') === 'false') {
+                    const dismiss = overlay.querySelector('[data-graph-action="dismiss-welcome"]');
+                    if (dismiss) dismiss.click();
+                    return {
+                        matched: true, ready: false, nodeCount: 0,
+                        action: dismiss ? 'dismissed-workspace-welcome' : null,
+                        blockedBy: 'graph-empty-overlay',
+                    };
+                }
                 const nodes = doc.querySelectorAll('#graph-svg g.node, .lineage-graph-svg g.node').length;
                 if (nodes > 0) {
                     return { matched: true, ready: true, action: null, nodeCount: nodes, blockedBy: null };
@@ -980,6 +991,8 @@ exports.run = async () => {
         } else if (shot.view === 'workspace') {
             await closeWebviewTabs('SQL Flow');
             await vscode.commands.executeCommand('sql-crack.analyzeWorkspace');
+            // Workspace opens beside the SQL file even when SQL Flow uses a tab.
+            await vscode.commands.executeCommand('workbench.action.editorLayoutSingle');
             const opened = await waitForActiveWebviewTab('Workspace', workspaceTimeoutMs);
             if (!opened) {
                 throw new Error('Workspace webview tab did not open and become active within ' + workspaceTimeoutMs + 'ms for ' + shot.filename);
