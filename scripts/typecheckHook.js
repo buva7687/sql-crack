@@ -4,6 +4,9 @@
 /**
  * Cross-platform PostToolUse hook for Claude Code.
  * Runs a fast TypeScript check only when a .ts file was edited or written.
+ *
+ * Errors go to stderr with exit code 2, the only combination Claude Code passes
+ * back to the agent after a tool call.
  */
 
 const fs = require('fs');
@@ -27,21 +30,33 @@ if (editedPath && !editedPath.endsWith('.ts')) {
 }
 
 const root = path.resolve(__dirname, '..');
+// Resolve symlinks on both sides so that aliased paths still map into the repo.
+function realPath(file) {
+    try { return fs.realpathSync(file); } catch { return file; }
+}
+const editedFromRoot = editedPath ? path.relative(realPath(root), realPath(path.resolve(root, editedPath))) : '';
+const project = editedFromRoot.split(path.sep)[0] === 'tests' ? 'tsconfig.tests.json' : 'tsconfig.json';
 const tscBin = path.join(root, 'node_modules', '.bin', process.platform === 'win32' ? 'tsc.cmd' : 'tsc');
 const cmd = fs.existsSync(tscBin) ? tscBin : 'npx';
 const args = fs.existsSync(tscBin)
-    ? ['--noEmit', '-p', 'tsconfig.json']
-    : ['tsc', '--noEmit', '-p', 'tsconfig.json'];
+    ? ['--noEmit', '-p', project]
+    : ['tsc', '--noEmit', '-p', project];
 
-const result = spawnSync(cmd, args, {
+// .cmd files need a shell on Windows, where the path may contain spaces.
+const useShell = process.platform === 'win32';
+const result = spawnSync(useShell ? `"${cmd}"` : cmd, args, {
     cwd: root,
     encoding: 'utf8',
-    shell: process.platform === 'win32',
+    shell: useShell,
 });
 
-const output = `${result.stdout || ''}${result.stderr || ''}`.trim();
+if (result.status === 0) {
+    process.exit(0);
+}
+const output = `${result.stdout || ''}${result.stderr || ''}${result.error?.message || ''}`.trim();
 if (output) {
     const lines = output.split(/\r?\n/).slice(0, 20);
-    process.stdout.write(lines.join('\n') + '\n');
+    process.stderr.write(lines.join('\n') + '\n');
 }
-process.exit(result.status ?? 0);
+// A missing or broken compiler is not a type error, so do not block on it.
+process.exit(/error TS\d+/.test(output) ? 2 : 1);
