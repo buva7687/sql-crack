@@ -4,7 +4,7 @@ import type { ParserContext } from '../context';
 import { findMatchingParen, maskStringsAndComments } from '../dialects/preprocessing';
 import { collectDatabricksAnnotations, preprocessDatabricksSyntax, restoreDatabricksAst } from '../dialects/databricks';
 import { getParserGrammar } from '../../../shared/dialect';
-import { getDialectLexingOptions, stripSqlComments } from '../../../shared';
+import { getDialectLexingOptions, maskSqlCommentsPreservingPositions, stripSqlComments } from '../../../shared';
 import { astifySql, prepareSqlAst } from '../astUtils';
 
 type GenIdFn = (prefix: string) => string;
@@ -210,8 +210,11 @@ function createApproximateQuerySource(
     const pattern = new RegExp(`\\b(?:FROM|JOIN)\\s+(${QUALIFIED_IDENTIFIER})`, 'giu');
     let match: RegExpExecArray | null;
 
-    // CTE names are not source tables.
-    const masked = maskStringsAndComments(stripped, context.dialect);
+    // CTE names are not source tables. Quoted names must stay readable here.
+    const masked = maskSqlCommentsPreservingPositions(
+        stripped,
+        getDialectLexingOptions(context.dialect, { maskStringLiterals: true })
+    );
     const cteNames = new Set<string>();
     for (const cte of masked.matchAll(/(?:\bWITH\s+(?:RECURSIVE\s+)?|,\s*)([A-Za-z_][\w$]*|"[^"]*"|`[^`]*`)\s*(?:\([^()]*\)\s*)?AS\s*(?:(?:NOT\s+)?MATERIALIZED\s*)?\(/giu)) {
         const nameStart = cte.index + cte[0].indexOf(cte[1]);

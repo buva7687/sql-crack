@@ -148,7 +148,7 @@ function collectDeclaredVariables(sql: string): Set<string> {
 const FUNCTION_FROM_KEYWORDS = new Set(['EXTRACT', 'SUBSTRING', 'TRIM', 'POSITION', 'OVERLAY']);
 
 /** Locate FROM tokens used as function delimiters without rescanning prefixes. */
-function findFunctionFromDelimiters(sql: string): Set<number> {
+export function findFunctionFromDelimiters(sql: string): Set<number> {
     const delimiters = new Set<number>();
     const functionScopes: boolean[] = [];
     let previousWord = '';

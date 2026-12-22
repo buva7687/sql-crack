@@ -127,6 +127,21 @@ function hasBacktickIdentifier(sql: string): boolean {
     return false;
 }
 
+/**
+ * Structural view for the syntax patterns below. Backtick identifiers become a
+ * run of backticks: patterns such as `OPTIMIZE <name>` still see that a name is
+ * there, while keywords and dots inside the name cannot match anything.
+ */
+function maskForSyntaxPatterns(sql: string): string {
+    const masked = maskStringsAndComments(sql).split('');
+    const identifiers = maskSqlCommentsPreservingPositions(sql, { ...DEFAULT_AGNOSTIC_LEXING, maskStringLiterals: true });
+    for (const token of identifiers.matchAll(/"[^"]*(?:""[^"]*)*(?:"|$)|`[^`]*(?:``[^`]*)*(?:`|$)/g)) {
+        if (token[0][0] !== '`') { continue; }
+        masked.fill('`', token.index, token.index + token[0].length);
+    }
+    return masked.join('');
+}
+
 export function detectDialectSyntaxPatterns(sql: string): {
     hasSnowflakePathOperator: boolean;
     hasFlatten: boolean;
@@ -204,7 +219,7 @@ export function detectDialectSyntaxPatterns(sql: string): {
     hasDatabricksClusterBy: boolean;
     hasSemiOrAntiJoin: boolean;
 } {
-    const maskedSql = maskStringsAndComments(sql);
+    const maskedSql = maskForSyntaxPatterns(sql);
     return {
         // Snowflake path syntax attaches ':' to the left-hand expression.
         // Allowing whitespace before ':' makes `SELECT :bind_name` look like

@@ -2012,11 +2012,16 @@ function splitTopLevelArgs(sql: string, openParenPos: number): string[] | null {
 
 function removeTrailingCommas(sql: string): string | null {
     const masked = maskStringsAndComments(sql, 'Snowflake');
+    // `masked` blanks quoted text too, so `id, "name" FROM` also looks like a
+    // trailing comma there. Only comments and whitespace may follow a real one.
+    const commentsMasked = maskSqlCommentsPreservingPositions(sql, getDialectLexingOptions('Snowflake'));
     const trailingCommaRegex = /,(\s*)(FROM|WHERE)\b/gi;
     const ranges: { start: number; end: number }[] = [];
 
     let match;
     while ((match = trailingCommaRegex.exec(masked)) !== null) {
+        const gapStart = match.index + 1;
+        if (commentsMasked.slice(gapStart, gapStart + match[1].length).trim()) { continue; }
         // Remove just the comma, keep the whitespace and keyword
         ranges.push({ start: match.index, end: match.index + 1 });
     }
@@ -2060,6 +2065,17 @@ function stripDoubleColonCasts(sql: string): string | null {
  * 6. Oracle syntax ((+), MINUS, CONNECT BY, PIVOT, FLASHBACK, MODEL, RETURNING INTO)
  * 7. Snowflake deep path collapse
  */
+/**
+ * Return the end of the qualified object name that follows `pos`, or -1. Quoted
+ * parts are blank in `masked`, so they are read from `sql` (same offsets).
+ */
+function findQualifiedNameEnd(sql: string, masked: string, pos: number): number {
+    while (pos < sql.length && /\s/.test(masked[pos]) && !'"`['.includes(sql[pos])) { pos++; }
+    const name = /(?:"[^"]*(?:""[^"]*)*"|`[^`]*(?:``[^`]*)*`|\[[^\]]*(?:\]\][^\]]*)*\]|[^\s,;(."`[]+)(?:\s*\.\s*(?:"[^"]*(?:""[^"]*)*"|`[^`]*(?:``[^`]*)*`|\[[^\]]*(?:\]\][^\]]*)*\]|[^\s,;(."`[]+))*/y;
+    name.lastIndex = pos;
+    return name.test(sql) ? name.lastIndex : -1;
+}
+
 /**
  * Preprocess Teradata-specific syntax that node-sql-parser doesn't support.
  *
@@ -2452,14 +2468,8 @@ export function preprocessTeradataSyntax(sql: string, dialect: SqlDialect): stri
     const createTableStart = /\bCREATE\s+TABLE\b/gi;
     const tableAttributeRewrites: Array<{ start: number; end: number; replacement: string }> = [];
     while ((match = createTableStart.exec(masked)) !== null) {
-        let afterName = match.index + match[0].length;
-        while (afterName < result.length && /\s/.test(masked[afterName])
-            && result[afterName] !== '"' && result[afterName] !== '`' && result[afterName] !== '[') {
-            afterName++;
-        }
-        const qualifiedNameMatch = /^(?:(?:"(?:""|[^"])*"|`(?:``|[^`])*`|\[(?:\]\]|[^\]])*\]|[^\s,;(."`[]+)(?:\s*\.\s*(?:"(?:""|[^"])*"|`(?:``|[^`])*`|\[(?:\]\]|[^\]])*\]|[^\s,;(."`[]+))*)/.exec(result.slice(afterName));
-        if (!qualifiedNameMatch) { continue; }
-        afterName += qualifiedNameMatch[0].length;
+        const afterName = findQualifiedNameEnd(result, masked, match.index + match[0].length);
+        if (afterName === -1) { continue; }
         // Find the opening paren for column definitions
         let pos = afterName;
         while (pos < masked.length && masked[pos] !== '(' && masked[pos] !== ';') { pos++; }
@@ -2503,10 +2513,11 @@ export function preprocessTeradataSyntax(sql: string, dialect: SqlDialect): stri
     //     Restrict this rewrite to CREATE TABLE DDL tails to avoid touching
     //     SELECT window clauses (e.g., PARTITION BY in OVER()).
     masked = changed ? maskTeradata(result) : masked;
-    const createTableDdlStart = /\bCREATE\s+TABLE\s+\S+/gi;
+    const createTableDdlStart = /\bCREATE\s+TABLE\b/gi;
     const trailingTableOptionRewrites: Array<{ start: number; end: number }> = [];
     while ((match = createTableDdlStart.exec(masked)) !== null) {
-        const afterName = match.index + match[0].length;
+        const afterName = findQualifiedNameEnd(result, masked, match.index + match[0].length);
+        if (afterName === -1) { continue; }
         let openParen = afterName;
         while (openParen < masked.length && masked[openParen] !== '(' && masked[openParen] !== ';') { openParen++; }
         if (openParen >= masked.length || masked[openParen] !== '(') { continue; }

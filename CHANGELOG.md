@@ -11,6 +11,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - **Databricks `LATERAL VIEW` navigation**: Cmd/Ctrl+click on a `LATERAL VIEW` or `LATERAL VIEW OUTER` join node now jumps to its clause. These nodes had no source line, and in queries that mixed them with regular joins they took the next `JOIN`'s line, so the joins after them jumped to the wrong line or nowhere. Lateral views inside CTE bodies are covered too.
 - **Backslash-escaped quotes in SQL Flow preprocessing**: Queries with backslash-escaped single quotes (such as `'it\'s'`) before nested CTEs or Snowflake `QUALIFY` clauses now keep their real source tables instead of misreading the following SQL in MySQL, MariaDB, BigQuery, Snowflake, Databricks, Hive, and Redshift.
+- **Snowflake columns dropped before `FROM`**: A quoted name or literal at the end of a select list no longer makes the column before it disappear. `SELECT id, "name" FROM t` showed only `name`, because the comma was mistaken for a trailing comma and removed.
+- **"Similar subqueries" hint**: Subqueries that read different tables are no longer reported as similar when the names are quoted (`"orders"` and `"refunds"`), share a schema (`sales.orders` and `sales.refunds`), or contain characters such as `-`, `$` or accented letters.
+- **Teradata `CREATE TABLE` with quoted names**: Column lists containing types such as `DECIMAL(10,2)` and schema-qualified `CREATE TABLE ... AS` statements now parse fully instead of falling back to a partial graph.
+- **Double-quoted CTE names in bulk statements**: When a bulk statement's query can only be approximated, CTEs with double-quoted names are no longer drawn as source tables.
 - **Test timing lint rule**: `local/no-wall-clock-timing` now also catches timing through a helper parameter (`elapsedSince(t0)`), a closure written before `beforeEach` sets its start, a start that a branch might overwrite, and `new Date()` readings. Fixture date math such as `Date.now() - DAY` and `new Date('2024-01-01').getTime()` stays allowed.
 
 ### Changed
