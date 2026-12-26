@@ -15,6 +15,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **"Similar subqueries" hint**: Subqueries that read different tables are no longer reported as similar when the names are quoted (`"orders"` and `"refunds"`), share a schema (`sales.orders` and `sales.refunds`), or contain characters such as `-`, `$` or accented letters.
 - **Teradata `CREATE TABLE` with quoted names**: Column lists containing types such as `DECIMAL(10,2)` and schema-qualified `CREATE TABLE ... AS` statements now parse fully instead of falling back to a partial graph.
 - **Double-quoted CTE names in bulk statements**: When a bulk statement's query can only be approximated, CTEs with double-quoted names are no longer drawn as source tables.
+- **Impact report export buttons**: The Markdown and JSON buttons now match the other buttons in the report instead of showing as plain browser buttons.
 - **Test timing lint rule**: `local/no-wall-clock-timing` now also catches timing through a helper parameter (`elapsedSince(t0)`), a closure written before `beforeEach` sets its start, a start that a branch might overwrite, and `new Date()` readings. Fixture date math such as `Date.now() - DAY` and `new Date('2024-01-01').getTime()` stays allowed.
 
 ### Changed
