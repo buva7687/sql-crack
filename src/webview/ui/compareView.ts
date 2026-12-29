@@ -112,41 +112,37 @@ function clamp(value: number, min: number, max: number): number {
     return Math.max(min, Math.min(max, value));
 }
 
-function getNodeStyle(state: CompareNodeState, dark: boolean): {
-    fill: string;
-    stroke: string;
-    text: string;
-    dash?: string;
-    opacity?: string;
-} {
-    if (state === 'added') {
-        return {
-            fill: dark ? 'rgba(22, 163, 74, 0.18)' : 'rgba(34, 197, 94, 0.14)',
-            stroke: dark ? '#4ade80' : '#16a34a',
-            text: dark ? '#dcfce7' : '#14532d',
-        };
+interface CompareNodeStyle {
+    readonly fill: string;
+    readonly stroke: string;
+    readonly text: string;
+    readonly dash?: string;
+    readonly opacity?: string;
+}
+
+const DARK_NODE_STYLES: Readonly<Record<CompareNodeState, CompareNodeStyle>> = {
+    added: { fill: 'rgba(22, 163, 74, 0.18)', stroke: '#4ade80', text: '#dcfce7' },
+    removed: { fill: 'rgba(239, 68, 68, 0.16)', stroke: '#f87171', text: '#fee2e2', dash: '5 3', opacity: '0.8' },
+    changed: { fill: 'rgba(245, 158, 11, 0.17)', stroke: '#fbbf24', text: '#fef3c7' },
+    default: { fill: 'rgba(30, 41, 59, 0.85)', stroke: 'rgba(148, 163, 184, 0.35)', text: '#e2e8f0' },
+};
+
+const LIGHT_NODE_STYLES: Readonly<Record<CompareNodeState, CompareNodeStyle>> = {
+    added: { fill: 'rgba(34, 197, 94, 0.14)', stroke: '#16a34a', text: '#14532d' },
+    removed: { fill: 'rgba(248, 113, 113, 0.15)', stroke: '#dc2626', text: '#7f1d1d', dash: '5 3', opacity: '0.8' },
+    changed: { fill: 'rgba(251, 191, 36, 0.16)', stroke: '#d97706', text: '#78350f' },
+    default: { fill: 'rgba(248, 250, 252, 0.95)', stroke: 'rgba(100, 116, 139, 0.4)', text: '#1e293b' },
+};
+
+function getNodeStyle(state: CompareNodeState, dark: boolean): CompareNodeStyle {
+    let key: CompareNodeState = 'default';
+    if (state === 'added' || state === 'removed' || state === 'changed') {
+        key = state;
     }
-    if (state === 'removed') {
-        return {
-            fill: dark ? 'rgba(239, 68, 68, 0.16)' : 'rgba(248, 113, 113, 0.15)',
-            stroke: dark ? '#f87171' : '#dc2626',
-            text: dark ? '#fee2e2' : '#7f1d1d',
-            dash: '5 3',
-            opacity: '0.8',
-        };
+    if (dark) {
+        return DARK_NODE_STYLES[key];
     }
-    if (state === 'changed') {
-        return {
-            fill: dark ? 'rgba(245, 158, 11, 0.17)' : 'rgba(251, 191, 36, 0.16)',
-            stroke: dark ? '#fbbf24' : '#d97706',
-            text: dark ? '#fef3c7' : '#78350f',
-        };
-    }
-    return {
-        fill: dark ? 'rgba(30, 41, 59, 0.85)' : 'rgba(248, 250, 252, 0.95)',
-        stroke: dark ? 'rgba(148, 163, 184, 0.35)' : 'rgba(100, 116, 139, 0.4)',
-        text: dark ? '#e2e8f0' : '#1e293b',
-    };
+    return LIGHT_NODE_STYLES[key];
 }
 
 function computeBounds(nodes: FlowNode[]): { minX: number; minY: number; maxX: number; maxY: number } {
