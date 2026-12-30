@@ -1,4 +1,7 @@
 /** Quoted names are blanked in the structural SQL view; code that needs to see them must not lose them. */
+import { spawnSync } from 'child_process';
+import * as path from 'path';
+import { detectDialectSyntaxPatterns } from '../../../src/webview/parser/dialects/detection';
 import { detectDialect, parseSqlBatch } from '../../../src/webview/sqlParser';
 import type { FlowNode, SqlDialect } from '../../../src/webview/types';
 
@@ -42,6 +45,39 @@ describe('Databricks detection with backtick-quoted names', () => {
 describe('very large unterminated quoted names', () => {
     it.each(['`', '"'])('detects a dialect without overflowing the stack after a stray %s', quote => {
         expect(() => detectDialect(`SELECT a, ${quote}b FROM t\n${'x'.repeat(9_500_000)}`)).not.toThrow();
+    });
+
+    // V8 sometimes compiles a regex without optimization, and only then did the
+    // time-travel check overflow. Force that mode in a separate process, because
+    // the flag would otherwise affect every test that shares this worker.
+    it.each(['`', '"'])('does not overflow with unoptimized regexes after a stray %s', quote => {
+        const root = path.resolve(__dirname, '../../..');
+        const script = `
+            const fs = require('fs');
+            const ts = require('typescript');
+            require.extensions['.ts'] = (module, file) => module._compile(ts.transpileModule(fs.readFileSync(file, 'utf8'), {
+                compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2020, esModuleInterop: true },
+            }).outputText, file);
+            const { detectDialectSyntaxPatterns } = require('./src/webview/parser/dialects/detection.ts');
+            const sql = 'SELECT a, ' + process.argv[1] + 'b FROM t\\n' + 'x'.repeat(9_500_000);
+            console.log(detectDialectSyntaxPatterns(sql).hasDatabricksTimeTravel);
+        `;
+        const result = spawnSync(process.execPath, ['--no-regexp-optimization', '-e', script, quote], { cwd: root, encoding: 'utf8' });
+        expect(result.stderr).not.toMatch(/RangeError/);
+        expect(result.stdout.trim()).toBe('false');
+    });
+});
+
+describe('Delta and Trino time travel', () => {
+    it.each([
+        ['SELECT * FROM t VERSION AS OF 3', true],
+        ['SELECT * FROM t TIMESTAMP  AS  OF ts', true],
+        ['SELECT * FROM t FOR VERSION AS OF 3', false],
+        ['SELECT * FROM t FOR \n  TIMESTAMP AS OF ts', false],
+        ['SELECT * FROM a FOR VERSION AS OF 3 JOIN b VERSION AS OF 4 ON a.id = b.id', true],
+        ['SELECT * FROM xFOR VERSION AS OF 3', true],
+    ])('%s: Delta syntax is %s', (sql, expected) => {
+        expect(detectDialectSyntaxPatterns(sql).hasDatabricksTimeTravel).toBe(expected);
     });
 });
 

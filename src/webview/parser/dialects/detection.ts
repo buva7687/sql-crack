@@ -142,6 +142,21 @@ function maskForSyntaxPatterns(sql: string): string {
     return masked.join('');
 }
 
+// Match an optional FOR going forward. A `(?<!\bFOR\s+)` lookbehind walks back
+// over all the blanks a masked quote or comment leaves, which can overflow the
+// regex stack on multi-megabyte scripts.
+function hasDeltaTimeTravel(maskedSql: string): boolean {
+    if (/[\w"`]@v\d+\b/i.test(maskedSql)) {
+        return true;
+    }
+    for (const match of maskedSql.matchAll(/\b(FOR\s+)?(?:VERSION|TIMESTAMP)\s+AS\s+OF\b/gi)) {
+        if (!match[1]) {
+            return true;
+        }
+    }
+    return false;
+}
+
 export function detectDialectSyntaxPatterns(sql: string): {
     hasSnowflakePathOperator: boolean;
     hasFlatten: boolean;
@@ -295,7 +310,7 @@ export function detectDialectSyntaxPatterns(sql: string): {
         hasDatabricksPipelineObject: /\bCREATE\s+(?:OR\s+REFRESH\s+)?(?:STREAMING|LIVE)\s+TABLE\b|\bCREATE\s+OR\s+REFRESH\s+MATERIALIZED\s+VIEW\b|\bAPPLY\s+CHANGES\s+INTO\b/i.test(maskedSql),
         hasDatabricksFileSource: /\b(?:READ_FILES|READ_KAFKA|CLOUD_FILES)\s*\(|\bFILEFORMAT\s*=/i.test(maskedSql),
         // Trino spells Iceberg time travel FOR VERSION AS OF; Delta omits FOR.
-        hasDatabricksTimeTravel: /(?<!\bFOR\s+)\b(?:VERSION|TIMESTAMP)\s+AS\s+OF\b|[\w"`]@v\d+\b/i.test(maskedSql),
+        hasDatabricksTimeTravel: hasDeltaTimeTravel(maskedSql),
         hasDatabricksCommand: /^[ \t]*(?:USE\s+CATALOG|(?:DESCRIBE|DESC)\s+(?:HISTORY|DETAIL)|OPTIMIZE\s+(?!TABLE\b)[\w"`]|VACUUM\s+\S+\s+(?:RETAIN|DRY\s+RUN)\b|RESTORE\s+TABLE)/im.test(maskedSql),
         hasDatabricksReplaceWhere: /\bINSERT\s+INTO\s+\S+\s+REPLACE\s+(?:WHERE|USING)\b/i.test(maskedSql),
         // Liquid clustering always takes a parenthesized list, AUTO or NONE.
