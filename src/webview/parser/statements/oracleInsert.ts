@@ -1,12 +1,12 @@
 import { Parser } from 'node-sql-parser';
 import type { FlowEdge, FlowNode, ParseResult, QueryStats } from '../../types';
 import type { ParserContext } from '../context';
+import { getDialectLexingOptions, stripSqlComments } from '../../../shared';
 import { astifySql, prepareSqlAst } from '../astUtils';
 import {
     findMatchingParen,
     maskStringsAndComments,
     preprocessOracleSyntax,
-    stripSqlComments
 } from '../dialects/preprocessing';
 
 type GenIdFn = (prefix: string) => string;
@@ -151,7 +151,7 @@ function findNextTopLevelKeyword(maskedSql: string, startIndex: number, keywords
 }
 
 function findQueryStart(sql: string, startIndex: number): number {
-    const masked = maskStringsAndComments(sql);
+    const masked = maskStringsAndComments(sql, 'Oracle');
     const queryKeyword = findNextTopLevelKeyword(masked, startIndex, ['WITH', 'SELECT']);
     return queryKeyword?.index ?? -1;
 }
@@ -176,7 +176,7 @@ function parseSelectAst(querySql: string): any | null {
 }
 
 function extractTopLevelSourceTables(sql: string): string[] {
-    const masked = maskStringsAndComments(sql);
+    const masked = maskStringsAndComments(sql, 'Oracle');
     const sourceTables = new Set<string>();
     let depth = 0;
 
@@ -305,7 +305,7 @@ function parseIntoClause(clauseSql: string): OracleInsertTarget | null {
 }
 
 function parseBranches(branchSql: string): OracleInsertBranch[] {
-    const masked = maskStringsAndComments(branchSql);
+    const masked = maskStringsAndComments(branchSql, 'Oracle');
     const branches: OracleInsertBranch[] = [];
     let current: OracleInsertBranch = { targets: [] };
     let index = 0;
@@ -415,7 +415,7 @@ export function tryParseCompatibleOracleInsertStatement(args: TryParseCompatible
         return null;
     }
 
-    const commentStripped = stripSqlComments(sql).trim();
+    const commentStripped = stripSqlComments(sql, getDialectLexingOptions('Oracle')).trim();
     const modeMatch = commentStripped.match(/^INSERT\s+(ALL|FIRST)\b/i);
     if (!modeMatch) {
         return null;

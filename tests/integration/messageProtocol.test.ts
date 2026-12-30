@@ -44,7 +44,7 @@ describe('Message Protocol Contracts', () => {
 
         it('HostMessage type covers all required commands', () => {
             const requiredCommands = [
-                'refresh', 'cursorPosition', 'switchToQuery',
+                'refresh', 'cursorPosition',
                 'markStale', 'runtimeConfig', 'setEditorActivity',
                 'viewLocationOptions', 'pinCreated',
             ];

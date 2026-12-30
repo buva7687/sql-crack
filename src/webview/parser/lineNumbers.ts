@@ -78,7 +78,7 @@ type OccurrencePredicate<T extends SqlOccurrence> = (occurrence: T) => boolean;
 const OCCURRENCE_KEYWORDS: ReadonlyArray<[string, RegExp]> = [
     'SELECT', 'WHERE', 'HAVING', 'GROUP BY', 'ORDER BY', 'LIMIT', 'JOIN', 'WITH',
     'UNION', 'INTERSECT', 'EXCEPT', 'MINUS', 'MERGE', 'INSERT', 'UPDATE', 'DELETE',
-    'OVER', 'CASE', 'ON',
+    'OVER', 'CASE', 'ON', 'LATERAL VIEW',
 ].map(keyword => [keyword, new RegExp(`\\b${keyword.replace(' ', '\\s+')}\\b`, 'gi')]);
 
 const TRANSPARENT_PAREN_BODY = /^\s*(?:SELECT|WITH|VALUES|\()/i;
@@ -443,6 +443,12 @@ function assignScopedLineNumbers(nodes: FlowNode[], sql: string, childScope: boo
         return pick(candidates, [isOuter], false);
     }
 
+    /** Whether a LATERAL VIEW occurrence has the node's OUTER modifier, or lacks it. */
+    function lateralViewMatches(occurrence: KeywordOccurrence, label: string): boolean {
+        const outer = /^LATERAL\s+VIEW\s+OUTER\b/i.test(commentStripped.slice(occurrence.offset, occurrence.offset + 64));
+        return outer === /^LATERAL\s+VIEW\s+OUTER\b/i.test(label);
+    }
+
     function matchesJoinType(label: string): OccurrencePredicate<KeywordOccurrence> {
         const modifier = label.toUpperCase().replace(/\bJOIN\b.*$/, '').trim().split(/\s+/)[0] || 'INNER';
         return occurrence => {
@@ -522,15 +528,24 @@ function assignScopedLineNumbers(nodes: FlowNode[], sql: string, childScope: boo
             }
             case 'join': {
                 if (node.description?.startsWith('Implicit join with ')) { break; }
+                // Databricks LATERAL VIEW joins have no JOIN keyword. Claim
+                // their own clause so they do not take a later JOIN's line.
+                const lateralView = /^LATERAL\s+VIEW\b/i.test(node.label);
                 const typeMatches = matchesJoinType(node.label);
-                const selected = pick(occurrencesOf('JOIN'), [
-                    o => isOuter(o) && typeMatches(o),
-                    isOuter,
-                    typeMatches
-                ], true);
+                const selected = lateralView
+                    ? pick(occurrencesOf('LATERAL VIEW'), [
+                        o => isOuter(o) && lateralViewMatches(o, node.label),
+                        isOuter,
+                        o => lateralViewMatches(o, node.label)
+                    ], true)
+                    : pick(occurrencesOf('JOIN'), [
+                        o => isOuter(o) && typeMatches(o),
+                        isOuter,
+                        typeMatches
+                    ], true);
                 node.startLine = selected?.line;
-                if (selected) {
-                    const nextJoin = occurrencesOf('JOIN').find(o => o.offset > selected.offset && isOuter(o));
+                if (selected && !lateralView) {
+                    const nextJoin = occurrencesOf('JOIN', 'LATERAL VIEW').find(o => o.offset > selected.offset && isOuter(o));
                     const on = occurrencesOf('ON').find(o =>
                         o.offset > selected.offset && o.offset < (nextJoin?.offset ?? Infinity) && isOuter(o));
                     if (on) { onLineByJoin.set(node.id, on.line); }

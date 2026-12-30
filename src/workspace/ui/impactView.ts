@@ -466,9 +466,23 @@ export class ImpactView {
         return `
             <div class="export-options">
                 <h3>Export Report</h3>
-                <div class="export-buttons">
-                    <button type="button" data-action="export-impact-report" data-format="markdown">Markdown</button>
-                    <button type="button" data-action="export-impact-report" data-format="json">JSON</button>
+                <div class="cross-link-actions">
+                    <button type="button"
+                            class="cross-link-btn"
+                            data-action="export-impact-report"
+                            data-format="markdown"
+                            title="Save report as Markdown">
+                        ${ICONS.exportIcon}
+                        <span>Markdown</span>
+                    </button>
+                    <button type="button"
+                            class="cross-link-btn"
+                            data-action="export-impact-report"
+                            data-format="json"
+                            title="Save report as JSON">
+                        ${ICONS.exportIcon}
+                        <span>JSON</span>
+                    </button>
                 </div>
             </div>
         `;

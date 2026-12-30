@@ -7,6 +7,26 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.1.1] - 2026-12-29
+
+### Fixed
+
+- **Databricks `LATERAL VIEW` navigation**: Cmd/Ctrl+click on a `LATERAL VIEW` or `LATERAL VIEW OUTER` join node now jumps to its clause. These nodes had no source line, and in queries that mixed them with regular joins they took the next `JOIN`'s line, so the joins after them jumped to the wrong line or nowhere. Lateral views inside CTE bodies are covered too.
+- **Backslash-escaped quotes in SQL Flow preprocessing**: Queries with backslash-escaped single quotes (such as `'it\'s'`) before nested CTEs or Snowflake `QUALIFY` clauses now keep their real source tables instead of misreading the following SQL in MySQL, MariaDB, BigQuery, Snowflake, Databricks, Hive, and Redshift.
+- **Snowflake columns dropped before `FROM`**: A quoted name or literal at the end of a select list no longer makes the column before it disappear. `SELECT id, "name" FROM t` showed only `name`, because the comma was mistaken for a trailing comma and removed.
+- **"Similar subqueries" hint**: Subqueries that read different tables are no longer reported as similar when the names are quoted (`"orders"` and `"refunds"`), share a schema (`sales.orders` and `sales.refunds`), or contain characters such as `-`, `$` or accented letters.
+- **Teradata `CREATE TABLE` with quoted names**: Column lists containing types such as `DECIMAL(10,2)` and schema-qualified `CREATE TABLE ... AS` statements now parse fully instead of falling back to a partial graph.
+- **Double-quoted CTE names in bulk statements**: When a bulk statement's query can only be approximated, CTEs with double-quoted names are no longer drawn as source tables.
+- **Dialect detection with quoted backticks**: Backticks inside a double-quoted or bracketed name (``"`col`"``) no longer count as MySQL syntax when the dialect is auto-detected.
+- **Dialect detection on very large scripts**: Scripts of several megabytes with a long quoted name, comment or unterminated quote no longer occasionally stop auto-detection with a stack overflow.
+- **Impact report export buttons**: The Markdown and JSON buttons now match the other buttons in the report instead of showing as plain browser buttons.
+- **Dependency advisory**: Updated minimatch to 11.0.25 in the development and release tooling to address GHSA-p9q2-3w37-w9wr. The packaged extension does not include it.
+- **Test timing lint rule**: `local/no-wall-clock-timing` now also catches timing through a helper parameter (`elapsedSince(t0)`), a closure written before `beforeEach` sets its start, a start that a branch might overwrite, and `new Date()` readings. Fixture date math such as `Date.now() - DAY` and `new Date('2024-01-01').getTime()` stays allowed.
+
+### Changed
+
+- Unified dialect SQL lexing rules in `DialectProfile`, removed duplicate comment/string maskers and remaining unused SQL Flow/Workspace code, and wired UI component disposers into webview teardown. No intended behavior change for valid queries.
+
 ## [1.1.0] - 2026-12-17
 
 ### Added
@@ -1840,7 +1860,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ---
 
-[Unreleased]: https://github.com/buva7687/sql-crack/compare/v1.1.0...HEAD
+[Unreleased]: https://github.com/buva7687/sql-crack/compare/v1.1.1...HEAD
+[1.1.1]: https://github.com/buva7687/sql-crack/compare/v1.1.0...v1.1.1
 [1.1.0]: https://github.com/buva7687/sql-crack/compare/v1.0.2...v1.1.0
 [1.0.2]: https://github.com/buva7687/sql-crack/compare/v1.0.1...v1.0.2
 [1.0.1]: https://github.com/buva7687/sql-crack/compare/v1.0.0...v1.0.1

@@ -484,6 +484,14 @@ export function getImpactFormStyles(): string {
             height: 12px;
             display: block;
         }
+        .export-options {
+            margin-top: 20px;
+            padding-top: 16px;
+            border-top: 1px solid var(--border-subtle);
+        }
+        .export-options h3 {
+            margin-bottom: 10px;
+        }
         .impact-empty {
             text-align: center; padding: 80px 20px; color: var(--text-muted);
         }

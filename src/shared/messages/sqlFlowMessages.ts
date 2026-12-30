@@ -35,7 +35,6 @@ export type SqlFlowWebviewMessage =
 export type SqlFlowHostMessage =
     | { command: 'refresh'; sql: string; options: { dialect: string; fileName: string }; documentKey?: string | null }
     | { command: 'cursorPosition'; line: number }
-    | { command: 'switchToQuery'; queryIndex: number }
     | { command: 'markStale'; refreshPending?: boolean }
     | {
         command: 'runtimeConfig';

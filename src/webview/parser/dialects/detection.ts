@@ -1,6 +1,6 @@
 import type { SqlDialect } from '../../types';
-import { maskStringsAndComments, stripSqlComments } from './preprocessing';
-import { getDollarQuoteDelimiterAt } from '../../../shared/stringUtils';
+import { maskStringsAndComments } from './preprocessing';
+import { DEFAULT_AGNOSTIC_LEXING, getDollarQuoteDelimiterAt, maskSqlCommentsPreservingPositions, stripSqlComments } from '../../../shared';
 
 export interface DialectDetectionResult {
     dialect: SqlDialect | null;
@@ -84,6 +84,79 @@ function hasPostgresDollarQuoteLiteral(sql: string): boolean {
     return false;
 }
 
+function hasBacktickIdentifier(sql: string): boolean {
+    const stripped = maskSqlCommentsPreservingPositions(sql, {
+        ...DEFAULT_AGNOSTIC_LEXING,
+        maskStringLiterals: true,
+    });
+    for (let i = 0; i < stripped.length; i++) {
+        const ch = stripped[i];
+        if (ch === '"' || ch === '[') {
+            const closing = ch === '[' ? ']' : '"';
+            i++;
+            while (i < stripped.length) {
+                if (stripped[i] === closing) {
+                    if (stripped[i + 1] === closing) {
+                        i += 2;
+                        continue;
+                    }
+                    break;
+                }
+                i++;
+            }
+            continue;
+        }
+        if (ch === '`') {
+            const start = i + 1;
+            i++;
+            while (i < stripped.length) {
+                if (stripped[i] === '`') {
+                    if (stripped[i + 1] === '`') {
+                        i += 2;
+                        continue;
+                    }
+                    if (/^[\w-]+$/.test(stripped.slice(start, i))) {
+                        return true;
+                    }
+                    break;
+                }
+                i++;
+            }
+        }
+    }
+    return false;
+}
+
+/**
+ * Structural view for the syntax patterns below. Backtick identifiers become a
+ * run of backticks: patterns such as `OPTIMIZE <name>` still see that a name is
+ * there, while keywords and dots inside the name cannot match anything.
+ */
+function maskForSyntaxPatterns(sql: string): string {
+    const masked = maskStringsAndComments(sql).split('');
+    const identifiers = maskSqlCommentsPreservingPositions(sql, { ...DEFAULT_AGNOSTIC_LEXING, maskStringLiterals: true });
+    for (const token of identifiers.matchAll(/"[^"]*(?:""[^"]*)*(?:"|$)|`[^`]*(?:``[^`]*)*(?:`|$)/g)) {
+        if (token[0][0] !== '`') { continue; }
+        masked.fill('`', token.index, token.index + token[0].length);
+    }
+    return masked.join('');
+}
+
+// Match an optional FOR going forward. A `(?<!\bFOR\s+)` lookbehind walks back
+// over all the blanks a masked quote or comment leaves, which can overflow the
+// regex stack on multi-megabyte scripts.
+function hasDeltaTimeTravel(maskedSql: string): boolean {
+    if (/[\w"`]@v\d+\b/i.test(maskedSql)) {
+        return true;
+    }
+    for (const match of maskedSql.matchAll(/\b(FOR\s+)?(?:VERSION|TIMESTAMP)\s+AS\s+OF\b/gi)) {
+        if (!match[1]) {
+            return true;
+        }
+    }
+    return false;
+}
+
 export function detectDialectSyntaxPatterns(sql: string): {
     hasSnowflakePathOperator: boolean;
     hasFlatten: boolean;
@@ -161,7 +234,7 @@ export function detectDialectSyntaxPatterns(sql: string): {
     hasDatabricksClusterBy: boolean;
     hasSemiOrAntiJoin: boolean;
 } {
-    const maskedSql = maskStringsAndComments(sql);
+    const maskedSql = maskForSyntaxPatterns(sql);
     return {
         // Snowflake path syntax attaches ':' to the left-hand expression.
         // Allowing whitespace before ':' makes `SELECT :bind_name` look like
@@ -182,7 +255,7 @@ export function detectDialectSyntaxPatterns(sql: string): {
         hasPostgresAtTimeZone: /\bAT\s+TIME\s+ZONE\b/i.test(maskedSql),
         hasPostgresDollarQuotes: hasPostgresDollarQuoteLiteral(sql),
         hasPostgresJsonOperators: /#>|\?&|\?\|/.test(maskedSql),
-        hasMysqlBackticks: /`[\w-]+`/.test(maskedSql),
+        hasMysqlBackticks: hasBacktickIdentifier(sql),
         hasMysqlGroupByRollup: /GROUP BY.*WITH ROLLUP/i.test(maskedSql),
         hasMysqlDual: /FROM\s+DUAL/i.test(maskedSql),
         hasTSqlApply: /\b(CROSS|OUTER)\s+APPLY\b/i.test(maskedSql),
@@ -237,7 +310,7 @@ export function detectDialectSyntaxPatterns(sql: string): {
         hasDatabricksPipelineObject: /\bCREATE\s+(?:OR\s+REFRESH\s+)?(?:STREAMING|LIVE)\s+TABLE\b|\bCREATE\s+OR\s+REFRESH\s+MATERIALIZED\s+VIEW\b|\bAPPLY\s+CHANGES\s+INTO\b/i.test(maskedSql),
         hasDatabricksFileSource: /\b(?:READ_FILES|READ_KAFKA|CLOUD_FILES)\s*\(|\bFILEFORMAT\s*=/i.test(maskedSql),
         // Trino spells Iceberg time travel FOR VERSION AS OF; Delta omits FOR.
-        hasDatabricksTimeTravel: /(?<!\bFOR\s+)\b(?:VERSION|TIMESTAMP)\s+AS\s+OF\b|[\w"`]@v\d+\b/i.test(maskedSql),
+        hasDatabricksTimeTravel: hasDeltaTimeTravel(maskedSql),
         hasDatabricksCommand: /^[ \t]*(?:USE\s+CATALOG|(?:DESCRIBE|DESC)\s+(?:HISTORY|DETAIL)|OPTIMIZE\s+(?!TABLE\b)[\w"`]|VACUUM\s+\S+\s+(?:RETAIN|DRY\s+RUN)\b|RESTORE\s+TABLE)/im.test(maskedSql),
         hasDatabricksReplaceWhere: /\bINSERT\s+INTO\s+\S+\s+REPLACE\s+(?:WHERE|USING)\b/i.test(maskedSql),
         // Liquid clustering always takes a parenthesized list, AUTO or NONE.

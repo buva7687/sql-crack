@@ -240,3 +240,65 @@ describe('astifySql dialect rewrites with semicolons and EXPLAIN', () => {
         expect(flow('EXPLAIN WITH c AS (SELECT id FROM src) INSERT INTO tgt SELECT id FROM c', 'TransactSQL')).toMatchObject({ reads: ['c', 'src'], writes: ['tgt'], partial: [false] });
     });
 });
+
+describe('backslash-escaped quotes in preprocessing masker', () => {
+    it.each<SqlDialect>(['MySQL', 'Snowflake', 'BigQuery', 'Databricks', 'Hive', 'Redshift', 'MariaDB'])(
+        'hoists nested CTEs cleanly after an escaped quote in %s',
+        dialect => {
+            const sql = "SELECT 'it\\'s' AS n, x.id FROM (WITH c AS (SELECT id FROM orders) SELECT id FROM c) x";
+            expect(flow(sql, dialect)).toMatchObject({ reads: ['c', 'orders'], writes: [], partial: [false] });
+            expect(workspace(sql, dialect)).toEqual(['orders']);
+        }
+    );
+
+    it('preserves Snowflake QUALIFY-bearing string literals containing escaped quotes', () => {
+        const sql = "SELECT 'it\\'s a QUALIFY test' AS note FROM orders";
+        expect(flow(sql, 'Snowflake')).toMatchObject({ reads: ['orders'], writes: [], partial: [false] });
+    });
+
+    it('keeps trailing backslashes as literal characters in PostgreSQL standard strings while honoring E-strings', () => {
+        const plain = "SELECT 'C:\\temp\\' AS path, x.id FROM (WITH c AS (SELECT id FROM orders) SELECT id FROM c) x";
+        expect(flow(plain, 'PostgreSQL')).toMatchObject({ reads: ['c', 'orders'], writes: [], partial: [false] });
+        const escaped = "SELECT E'it\\'s' AS n, x.id FROM (WITH c AS (SELECT id FROM orders) SELECT id FROM c) x";
+        expect(flow(escaped, 'PostgreSQL').reads).toEqual(['c', 'orders']);
+    });
+});
+
+describe('explicit dialect lexing across statement and helper maskers', () => {
+    it('keeps PostgreSQL DELETE ... USING joins, WHERE filter, and RETURNING boundary intact across # XOR operators', () => {
+        const sql = 'DELETE FROM t USING a JOIN b ON (a.id # 3) = b.id JOIN c ON c.id = b.id WHERE t.id = b.id RETURNING t.id;';
+        const result = parseSqlBatch(sql, 'PostgreSQL').queries[0];
+
+        expect(flow(sql, 'PostgreSQL')).toMatchObject({ reads: ['a', 'b', 'c'], writes: ['t'], partial: [false] });
+        const filterNode = result.nodes.find(node => node.type === 'filter' && node.label === 'WHERE');
+        expect(filterNode).toBeDefined();
+        expect(filterNode?.details).toEqual(['t.id = b.id']);
+    });
+
+    it('keeps RETURNING out of WHERE when PostgreSQL DELETE WHERE uses # XOR', () => {
+        const sql = 'DELETE FROM t USING a WHERE (t.flags # a.mask) > 0 RETURNING t.id;';
+        const result = parseSqlBatch(sql, 'PostgreSQL').queries[0];
+
+        expect(flow(sql, 'PostgreSQL')).toMatchObject({ reads: ['a'], writes: ['t'], partial: [false] });
+        const filterNode = result.nodes.find(node => node.type === 'filter' && node.label === 'WHERE');
+        expect(filterNode?.details).toEqual(['(t.flags # a.mask) > 0']);
+    });
+
+    it('does not treat PostgreSQL # XOR as a comment in MERGE ON predicates', () => {
+        const sql = `
+            MERGE INTO tgt t
+            USING src s
+            ON (t.flags # s.mask) = 0
+            WHEN MATCHED THEN UPDATE SET t.val = s.val;
+        `;
+        const result = parseSqlBatch(sql, 'PostgreSQL').queries[0];
+        const mergeNode = result.nodes.find(node => node.type === 'result' && node.label.startsWith('MERGE INTO'));
+        expect(mergeNode?.description).toContain('ON: (t.flags # s.mask) = 0');
+    });
+
+    it('does not emit a MySQL backtick warning for backticks inside double-quoted PostgreSQL identifiers', () => {
+        const sql = 'SELECT "`col`" FROM t;';
+        const result = parseSqlBatch(sql, 'PostgreSQL').queries[0];
+        expect(result.hints.some(hint => /backtick|mysql/i.test(hint.message))).toBe(false);
+    });
+});

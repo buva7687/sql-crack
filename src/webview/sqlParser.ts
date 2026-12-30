@@ -8,6 +8,8 @@ import {
 import { regexFallbackParse } from './parser/dialects/fallback';
 import { annotateDatabricksNodes, collectDatabricksAnnotations, normalizeDatabricksIdentifiers, restoreDatabricksAst, rewriteDatabricksSyntax } from './parser/dialects/databricks';
 import { getParserGrammar } from '../shared/dialect';
+import { getDialectLexingOptions } from '../shared/dialectProfile';
+import { stripSqlComments } from '../shared/stringUtils';
 import { astifySql, getDeclarationQuery, prepareSqlAst } from './parser/astUtils';
 import {
     collapseSnowflakePaths,
@@ -28,9 +30,7 @@ import {
     preprocessTeradataSyntax,
     rewriteGroupingSets,
     maskStringsAndComments,
-    stripSqlComments,
     stripFilterClauses,
-    withSqlDialectLexing,
 } from './parser/dialects/preprocessing';
 import { preprocessJinjaTemplates } from './parser/dialects/jinjaPreprocessor';
 import { detectDialectSpecificSyntax } from './parser/dialects/warnings';
@@ -283,7 +283,7 @@ function splitTransactSqlImplicitUpdateOutputStatements(span: SqlStatementSpan):
         return [span];
     }
 
-    const masked = maskStringsAndComments(statement);
+    const masked = maskStringsAndComments(statement, 'TransactSQL');
     const updateStartRegex = /(?:^|[\r\n])[ \t]*UPDATE\b/gi;
     let match: RegExpExecArray | null;
 
@@ -993,7 +993,7 @@ function tryParseDialectProxyAstFallback(parser: Parser, sql: string, dialect: S
     }
 
     let proxyDialect: SqlDialect | null = null;
-    const commentStripped = stripSqlComments(sql);
+    const commentStripped = stripSqlComments(sql, getDialectLexingOptions(dialect));
 
     // node-sql-parser has incomplete Snowflake grammar for some DML (notably DELETE ... WHERE).
     // Databricks parses through the same grammar after its rewrites.
@@ -1109,7 +1109,7 @@ function applyParserCompatibilityPreprocessing(
         });
     }
 
-    const hoistedSql = hoistNestedCtes(transformedSql);
+    const hoistedSql = hoistNestedCtes(transformedSql, dialect);
     if (hoistedSql !== null) {
         transformedSql = hoistedSql;
         pushHintOnce(context, {
@@ -1183,7 +1183,7 @@ function applyParserCompatibilityPreprocessing(
         });
     }
 
-    const groupingSetsRewrittenSql = rewriteGroupingSets(transformedSql);
+    const groupingSetsRewrittenSql = rewriteGroupingSets(transformedSql, dialect);
     if (groupingSetsRewrittenSql !== null) {
         transformedSql = groupingSetsRewrittenSql;
         pushHintOnce(context, {
@@ -1217,7 +1217,7 @@ function applyParserCompatibilityPreprocessing(
         });
     }
 
-    const filterStrippedSql = stripFilterClauses(transformedSql);
+    const filterStrippedSql = stripFilterClauses(transformedSql, dialect);
     if (filterStrippedSql !== null) {
         transformedSql = filterStrippedSql;
         pushHintOnce(context, {
@@ -1269,9 +1269,7 @@ function applyParserCompatibilityPreprocessing(
 }
 
 export function parseSql(sql: string, dialect: SqlDialect = 'MySQL', options: ParseOptions = {}): ParseResult {
-    // Masking helpers used throughout parsing (DML/MERGE statement handlers,
-    // hints, regex fallback) apply this dialect's `#` comment rule.
-    return withSqlDialectLexing(dialect, () => parseSqlForDialect(sql, dialect, options));
+    return parseSqlForDialect(sql, dialect, options);
 }
 
 function parseSqlForDialect(sql: string, dialect: SqlDialect, options: ParseOptions): ParseResult {
@@ -1364,7 +1362,7 @@ function parseSqlForDialect(sql: string, dialect: SqlDialect, options: ParseOpti
         return oracleInsertCompatibilityResult;
     }
 
-    const unsafeCteReason = getUnsafeNestedCteReason(sql);
+    const unsafeCteReason = getUnsafeNestedCteReason(sql, dialect);
     if (unsafeCteReason) {
         const fallback = regexFallbackParse(sql, dialect);
         fallback.sql = originalSql;
@@ -1477,7 +1475,7 @@ function parseSqlForDialect(sql: string, dialect: SqlDialect, options: ParseOpti
         let databricksAnnotations = null;
         if (effectiveDialect === 'Databricks') {
             const annotationSource = preprocessJinjaTemplates(normalizeDatabricksIdentifiers(originalSql)).rewritten;
-            databricksAnnotations = collectDatabricksAnnotations(hoistNestedCtes(annotationSource) ?? annotationSource, originalSql);
+            databricksAnnotations = collectDatabricksAnnotations(hoistNestedCtes(annotationSource, dialect) ?? annotationSource, originalSql);
         }
         if (databricksAnnotations) { restoreDatabricksAst(statements, databricksAnnotations); }
 
@@ -1587,7 +1585,7 @@ function parseSqlForDialect(sql: string, dialect: SqlDialect, options: ParseOpti
 
         // Enhance error messages with helpful dialect suggestions for common issues
         // This helps users quickly identify when they need to switch SQL dialects
-        const syntaxSql = maskStringsAndComments(originalSql).toUpperCase();
+        const syntaxSql = maskStringsAndComments(originalSql, dialect).toUpperCase();
         const hasIntervalQuoted = /INTERVAL\s*'[^']+'/i.test(originalSql);
         const selectInParens = /\(\s*SELECT\b/.exec(syntaxSql);
         const setOperatorAfterClose = /\)\s*(?:UNION|INTERSECT|EXCEPT)\b/g;

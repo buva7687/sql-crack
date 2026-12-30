@@ -1,10 +1,10 @@
 import { Parser } from 'node-sql-parser';
 import type { FlowEdge, FlowNode, ParseResult, QueryStats, SqlDialect } from '../../types';
 import type { ParserContext } from '../context';
-import { findMatchingParen, maskStringsAndComments, stripSqlComments } from '../dialects/preprocessing';
+import { findMatchingParen, maskStringsAndComments } from '../dialects/preprocessing';
 import { preprocessDatabricksSyntax } from '../dialects/databricks';
 import { getParserGrammar } from '../../../shared/dialect';
-import { blankPostgresOnly } from '../../../shared';
+import { blankPostgresOnly, getDialectLexingOptions, stripSqlComments } from '../../../shared';
 import { astifySql, prepareSqlAst } from '../astUtils';
 
 export type GenIdFn = (prefix: string) => string;
@@ -140,8 +140,8 @@ function findTopLevelKeywordIndex(maskedSql: string, keyword: string, startIndex
     return -1;
 }
 
-function extractTopLevelClause(sql: string, startKeyword: string, endKeywords: string[]): string | null {
-    const masked = maskStringsAndComments(sql);
+function extractTopLevelClause(sql: string, startKeyword: string, endKeywords: string[], dialect: SqlDialect): string | null {
+    const masked = maskStringsAndComments(sql, dialect);
     const startIndex = findTopLevelKeywordIndex(masked, startKeyword);
     if (startIndex === -1) {
         return null;
@@ -158,8 +158,8 @@ function extractTopLevelClause(sql: string, startKeyword: string, endKeywords: s
     return sql.slice(startIndex + startKeyword.length, clauseEnd).trim();
 }
 
-function findTopLevelClauseRange(sql: string, startKeyword: string, endKeywords: string[]): { start: number; end: number } | null {
-    const masked = maskStringsAndComments(sql);
+function findTopLevelClauseRange(sql: string, startKeyword: string, endKeywords: string[], dialect: SqlDialect): { start: number; end: number } | null {
+    const masked = maskStringsAndComments(sql, dialect);
     const start = findTopLevelKeywordIndex(masked, startKeyword);
     if (start === -1) {
         return null;
@@ -176,8 +176,8 @@ function findTopLevelClauseRange(sql: string, startKeyword: string, endKeywords:
     return { start, end };
 }
 
-function extractTopLevelFromJoinTables(sql: string): string[] {
-    const masked = maskStringsAndComments(sql);
+function extractTopLevelFromJoinTables(sql: string, dialect: SqlDialect): string[] {
+    const masked = maskStringsAndComments(sql, dialect);
     const sourceTables = new Set<string>();
     let depth = 0;
 
@@ -217,8 +217,8 @@ function extractTopLevelFromJoinTables(sql: string): string[] {
     return Array.from(sourceTables);
 }
 
-function extractUsingSourceTables(usingClause: string): string[] {
-    const masked = maskStringsAndComments(usingClause);
+function extractUsingSourceTables(usingClause: string, dialect: SqlDialect): string[] {
+    const masked = maskStringsAndComments(usingClause, dialect);
     const sourceTables = new Set<string>();
     let depth = 0;
     let expectSource = true;
@@ -232,7 +232,7 @@ function extractUsingSourceTables(usingClause: string): string[] {
                 if (closeParen !== -1) {
                     const innerSql = usingClause.slice(index + 1, closeParen).trim();
                     if (/^SELECT\b/i.test(innerSql)) {
-                        for (const tableName of extractTopLevelFromJoinTables(innerSql)) {
+                        for (const tableName of extractTopLevelFromJoinTables(innerSql, dialect)) {
                             sourceTables.add(tableName);
                         }
                     }
@@ -281,7 +281,7 @@ function extractUsingSourceTables(usingClause: string): string[] {
 }
 
 function createApproximateUsingSource(context: ParserContext, usingClause: string, nodes: FlowNode[], edges: FlowEdge[], genId: GenIdFn): string | null {
-    const sourceTables = extractUsingSourceTables(usingClause);
+    const sourceTables = extractUsingSourceTables(usingClause, 'PostgreSQL');
     if (sourceTables.length === 0) {
         return null;
     }
@@ -336,8 +336,8 @@ export interface OutputIntoInfo {
 // Extracts a T-SQL `OUTPUT <cols> [INTO <target>]` clause and returns the columns, the
 // optional INTO target, and the SQL with the OUTPUT/INTO span removed. Shared by the
 // DELETE and UPDATE compatibility paths (node-sql-parser rejects OUTPUT).
-export function extractOutputIntoInfo(sql: string): OutputIntoInfo | null {
-    const outputRange = findTopLevelClauseRange(sql, 'OUTPUT', ['INTO', 'FROM', 'WHERE', 'OPTION']);
+export function extractOutputIntoInfo(sql: string, dialect: SqlDialect = 'TransactSQL'): OutputIntoInfo | null {
+    const outputRange = findTopLevelClauseRange(sql, 'OUTPUT', ['INTO', 'FROM', 'WHERE', 'OPTION'], dialect);
     if (!outputRange) {
         return null;
     }
@@ -346,7 +346,7 @@ export function extractOutputIntoInfo(sql: string): OutputIntoInfo | null {
     let sanitizedEnd = outputRange.end;
     let intoTarget: string | undefined;
 
-    const intoRange = findTopLevelClauseRange(sql, 'INTO', ['FROM', 'WHERE', 'OPTION']);
+    const intoRange = findTopLevelClauseRange(sql, 'INTO', ['FROM', 'WHERE', 'OPTION'], dialect);
     if (intoRange && intoRange.start >= outputRange.end) {
         const intoBody = sql.slice(intoRange.start + 'INTO'.length, intoRange.end).trim();
         const intoMatch = intoBody.match(/^([^\s(]+)/);
@@ -387,7 +387,7 @@ function tryParseTransactSqlDeleteOutput(args: TryParseCompatibleDeleteArgs): Pa
         return null;
     }
 
-    const commentStripped = stripSqlComments(sql).trim();
+    const commentStripped = stripSqlComments(sql, getDialectLexingOptions(context.dialect)).trim();
     if (!/^DELETE\b/i.test(commentStripped) || !/\bOUTPUT\b/i.test(commentStripped)) {
         return null;
     }
@@ -453,7 +453,7 @@ export function tryParseCompatibleDeleteStatement(args: TryParseCompatibleDelete
         return null;
     }
 
-    const commentStripped = stripSqlComments(blankPostgresOnly(sql)).trim();
+    const commentStripped = stripSqlComments(blankPostgresOnly(sql), getDialectLexingOptions('PostgreSQL')).trim();
     if (!/^DELETE\s+FROM\b/i.test(commentStripped) || !/\bUSING\b/i.test(commentStripped)) {
         return null;
     }
@@ -464,12 +464,12 @@ export function tryParseCompatibleDeleteStatement(args: TryParseCompatibleDelete
     }
 
     const targetTable = normalizeIdentifier(targetMatch[1]);
-    const usingClause = extractTopLevelClause(commentStripped, 'USING', ['WHERE', 'RETURNING']);
+    const usingClause = extractTopLevelClause(commentStripped, 'USING', ['WHERE', 'RETURNING'], 'PostgreSQL');
     if (!usingClause) {
         return null;
     }
 
-    const whereClause = extractTopLevelClause(commentStripped, 'WHERE', ['RETURNING']);
+    const whereClause = extractTopLevelClause(commentStripped, 'WHERE', ['RETURNING'], 'PostgreSQL');
     const nodes: FlowNode[] = [];
     const edges: FlowEdge[] = [];
 

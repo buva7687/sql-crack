@@ -1,9 +1,10 @@
 import { Parser } from 'node-sql-parser';
 import type { FlowEdge, FlowNode, ParseResult, QueryStats } from '../../types';
 import type { ParserContext } from '../context';
-import { findMatchingParen, maskStringsAndComments, stripSqlComments } from '../dialects/preprocessing';
+import { findMatchingParen, maskStringsAndComments } from '../dialects/preprocessing';
 import { preprocessDatabricksSyntax } from '../dialects/databricks';
 import { getParserGrammar } from '../../../shared/dialect';
+import { getDialectLexingOptions, stripSqlComments } from '../../../shared';
 import { astifySql, prepareSqlAst } from '../astUtils';
 
 type GenIdFn = (prefix: string) => string;
@@ -215,8 +216,8 @@ function findTopLevelKeywordIndex(maskedSql: string, keyword: string, startIndex
     return -1;
 }
 
-function extractParenthesizedSection(sql: string, searchToken: string): string | null {
-    const masked = maskStringsAndComments(sql);
+function extractParenthesizedSection(sql: string, searchToken: string, dialect?: ParserContext['dialect']): string | null {
+    const masked = maskStringsAndComments(sql, dialect);
     const tokenIndex = findTopLevelKeywordIndex(masked, searchToken);
     if (tokenIndex === -1) {
         return null;
@@ -380,7 +381,7 @@ function tryParseHiveExternalTable(args: TryParseWarehouseDdlArgs): ParseResult 
         return null;
     }
 
-    const stripped = stripSqlComments(sql).trim();
+    const stripped = stripSqlComments(sql, getDialectLexingOptions(context.dialect)).trim();
     const match = stripped.match(/^CREATE\s+EXTERNAL\s+TABLE\s+(?:IF\s+NOT\s+EXISTS\s+)?([^\s(]+)/i);
     if (!match) {
         return null;
@@ -392,7 +393,7 @@ function tryParseHiveExternalTable(args: TryParseWarehouseDdlArgs): ParseResult 
     const locationMatch = stripped.match(/\bLOCATION\s+(['"])(.+?)\1/i);
     const storedAsMatch = stripped.match(/\bSTORED\s+AS\s+([A-Z_]+)/i);
     const rowFormatMatch = stripped.match(/\bROW\s+FORMAT\s+([A-Z\s]+)/i);
-    const tblProperties = extractParenthesizedSection(stripped, 'TBLPROPERTIES');
+    const tblProperties = extractParenthesizedSection(stripped, 'TBLPROPERTIES', context.dialect);
 
     const columnCount = columnSection ? splitTopLevelComma(columnSection).length : 0;
     const details = [
@@ -420,7 +421,7 @@ function tryParseRedshiftExternalTable(args: TryParseWarehouseDdlArgs): ParseRes
         return null;
     }
 
-    const stripped = stripSqlComments(sql).trim();
+    const stripped = stripSqlComments(sql, getDialectLexingOptions(context.dialect)).trim();
     const match = stripped.match(/^CREATE\s+EXTERNAL\s+TABLE\s+(?:IF\s+NOT\s+EXISTS\s+)?([^\s(]+)/i);
     if (!match) {
         return null;
@@ -458,14 +459,14 @@ function tryParseBigQueryExternalTable(args: TryParseWarehouseDdlArgs): ParseRes
         return null;
     }
 
-    const stripped = stripSqlComments(sql).trim();
+    const stripped = stripSqlComments(sql, getDialectLexingOptions(context.dialect)).trim();
     const match = stripped.match(/^CREATE\s+EXTERNAL\s+TABLE\s+(?:IF\s+NOT\s+EXISTS\s+)?([^\s(]+)/i);
     if (!match) {
         return null;
     }
 
     const tableName = normalizeIdentifier(match[1]);
-    const optionsBlock = extractParenthesizedSection(stripped, 'OPTIONS');
+    const optionsBlock = extractParenthesizedSection(stripped, 'OPTIONS', context.dialect);
     const optionList = optionsBlock ? parseAssignmentOptions(optionsBlock) : [];
     const formatMatch = optionsBlock?.match(/\bformat\s*=\s*(['"])(.+?)\1/i);
     const urisMatch = optionsBlock?.match(/\buris\s*=\s*\[([\s\S]+?)\]/i);
@@ -493,14 +494,14 @@ function tryParseTrinoCreateTableWith(args: TryParseWarehouseDdlArgs): ParseResu
         return null;
     }
 
-    const stripped = stripSqlComments(sql).trim();
+    const stripped = stripSqlComments(sql, getDialectLexingOptions(context.dialect)).trim();
     const match = stripped.match(/^CREATE\s+TABLE\s+(?:IF\s+NOT\s+EXISTS\s+)?([^\s(]+)/i);
     if (!match || !/\bWITH\s*\(/i.test(stripped)) {
         return null;
     }
 
     const tableName = normalizeIdentifier(match[1]);
-    const withBlock = extractParenthesizedSection(stripped, 'WITH');
+    const withBlock = extractParenthesizedSection(stripped, 'WITH', context.dialect);
     if (!withBlock) {
         return null;
     }
@@ -526,7 +527,7 @@ function tryParseSnowflakeStage(args: TryParseWarehouseDdlArgs): ParseResult | n
         return null;
     }
 
-    const stripped = stripSqlComments(sql).trim();
+    const stripped = stripSqlComments(sql, getDialectLexingOptions(context.dialect)).trim();
     const match = stripped.match(/^CREATE\s+(?:OR\s+REPLACE\s+)?STAGE\s+(?:IF\s+NOT\s+EXISTS\s+)?([^\s(]+)/i);
     if (!match) {
         return null;
@@ -578,7 +579,7 @@ function tryParseSnowflakeStream(args: TryParseWarehouseDdlArgs): ParseResult | 
         return null;
     }
 
-    const stripped = stripSqlComments(sql).trim();
+    const stripped = stripSqlComments(sql, getDialectLexingOptions(context.dialect)).trim();
     const match = stripped.match(/^CREATE\s+(?:OR\s+REPLACE\s+)?STREAM\s+(?:IF\s+NOT\s+EXISTS\s+)?([^\s(]+)\s+ON\s+(TABLE|VIEW)\s+([^\s(;]+)/i);
     if (!match) {
         return null;
@@ -641,7 +642,7 @@ function tryParseSnowflakeTask(args: TryParseWarehouseDdlArgs): ParseResult | nu
         return null;
     }
 
-    const stripped = stripSqlComments(sql).trim();
+    const stripped = stripSqlComments(sql, getDialectLexingOptions(context.dialect)).trim();
     const match = stripped.match(/^CREATE\s+(?:OR\s+REPLACE\s+)?TASK\s+(?:IF\s+NOT\s+EXISTS\s+)?([^\s(]+)/i);
     if (!match) {
         return null;
@@ -650,7 +651,7 @@ function tryParseSnowflakeTask(args: TryParseWarehouseDdlArgs): ParseResult | nu
     const taskName = normalizeIdentifier(match[1]);
     const warehouseMatch = stripped.match(/\bWAREHOUSE\s*=\s*([^\s]+)/i);
     const scheduleMatch = stripped.match(/\bSCHEDULE\s*=\s*(['"])(.+?)\1/i);
-    const asIndex = findTopLevelKeywordIndex(maskStringsAndComments(stripped), 'AS');
+    const asIndex = findTopLevelKeywordIndex(maskStringsAndComments(stripped, context.dialect), 'AS');
     const body = asIndex === -1 ? '' : stripped.slice(asIndex + 2).trim();
     const details = [
         warehouseMatch ? `Warehouse: ${normalizeIdentifier(warehouseMatch[1])}` : '',
@@ -696,7 +697,7 @@ function tryParseRedshiftCreateTable(args: TryParseWarehouseDdlArgs): ParseResul
         return null;
     }
 
-    const stripped = stripSqlComments(sql).trim();
+    const stripped = stripSqlComments(sql, getDialectLexingOptions(context.dialect)).trim();
     const match = stripped.match(/^CREATE\s+TABLE\s+(?:IF\s+NOT\s+EXISTS\s+)?([^\s(]+)/i);
     if (!match || !/\bDISTKEY\b|\bSORTKEY\b|\bDISTSTYLE\b/i.test(stripped)) {
         return null;
@@ -733,14 +734,14 @@ function tryParseRedshiftCreateTableAs(args: TryParseWarehouseDdlArgs): ParseRes
         return null;
     }
 
-    const stripped = stripSqlComments(sql).trim();
+    const stripped = stripSqlComments(sql, getDialectLexingOptions(context.dialect)).trim();
     const match = stripped.match(/^CREATE\s+TABLE\s+(?:IF\s+NOT\s+EXISTS\s+)?([^\s(]+)/i);
     if (!match) {
         return null;
     }
 
     const headerEnd = (match.index ?? stripped.indexOf(match[0])) + match[0].length;
-    const masked = maskStringsAndComments(stripped);
+    const masked = maskStringsAndComments(stripped, context.dialect);
     const asIndex = findTopLevelKeywordIndex(masked, 'AS', headerEnd);
     if (asIndex === -1) {
         return null;

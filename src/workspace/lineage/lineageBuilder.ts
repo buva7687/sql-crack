@@ -20,11 +20,10 @@ import {
     getIdentifierSemantics,
 } from '../identifiers';
 import {
-    dialectSupportsBackslashEscapes,
-    dialectSupportsHashComments,
-    getDollarQuotedTokenEnd,
-    quotedStringAllowsBackslashEscapes,
+    maskSqlCommentsPreservingPositions,
+    type StripSqlCommentsOptions,
 } from '../../shared/stringUtils';
+import { DEFAULT_AGNOSTIC_LEXING, getDialectLexingOptions } from '../../shared/dialectProfile';
 import { buildSegmentStarts, countStartsAtOrBefore } from '../../shared/textOffsets';
 import { createColumnFlowIndex, traceColumnFlow, ColumnFlowIndex } from './columnFlow';
 import {
@@ -37,161 +36,28 @@ import {
 
 const MAX_PRELOAD_CONCURRENCY = 20;
 
-/**
- * Dialect lexing rules for the lineage builder's SQL scanning. Without a
- * dialect both default to true, matching MySQL-style lexing.
- */
-interface SqlLexRules {
-    /** `#` starts a line comment (MySQL, MariaDB, BigQuery); elsewhere it is an operator. */
-    hashComments: boolean;
-    /** `\` escapes inside quoted strings (MySQL-family, Snowflake, Hive, Redshift). */
-    backslashEscapes: boolean;
-}
+const DEFAULT_LINEAGE_LEXING_OPTIONS: StripSqlCommentsOptions = {
+    ...DEFAULT_AGNOSTIC_LEXING,
+    backslashEscapes: true,
+    bracketIdentifiers: true,
+    maskQuotedText: true,
+};
 
-const DEFAULT_SQL_LEX_RULES: SqlLexRules = { hashComments: true, backslashEscapes: true };
-
-function getSqlLexRules(dialect: string | undefined): SqlLexRules {
-    if (!dialect) {
-        return DEFAULT_SQL_LEX_RULES;
-    }
-    return {
-        hashComments: dialectSupportsHashComments(dialect),
-        backslashEscapes: dialectSupportsBackslashEscapes(dialect),
-    };
-}
-
-function skipQuotedSqlToken(sql: string, startIndex: number, rules: SqlLexRules = DEFAULT_SQL_LEX_RULES): number {
-    const quote = sql[startIndex];
-    const closingQuote = quote === '[' ? ']' : quote;
-    const escapesAllowed = quote !== '['
-        && quotedStringAllowsBackslashEscapes(sql, startIndex, rules.backslashEscapes);
-    let index = startIndex + 1;
-
-    while (index < sql.length) {
-        if (escapesAllowed && sql[index] === '\\' && index + 1 < sql.length) {
-            index += 2;
-            continue;
-        }
-        if (sql[index] === closingQuote) {
-            // SQL identifiers and strings escape their closing delimiter by doubling it.
-            if (index + 1 < sql.length && sql[index + 1] === closingQuote) {
-                index += 2;
-                continue;
-            }
-            return index + 1;
-        }
-        index++;
-    }
-
-    return sql.length;
-}
-
-function skipDollarQuotedSqlToken(sql: string, startIndex: number): number | null {
-    // Shared helper so identifier-embedded dollars and MySQL DELIMITER
-    // directives are rejected here exactly as they are everywhere else.
-    return getDollarQuotedTokenEnd(sql, startIndex);
+function getLineageLexingOptions(dialect: string | undefined): StripSqlCommentsOptions {
+    return dialect
+        ? getDialectLexingOptions(dialect, { maskQuotedText: true })
+        : DEFAULT_LINEAGE_LEXING_OPTIONS;
 }
 
 /**
- * Replace comment contents with spaces while retaining every newline and string
- * index. Regex consumers can then safely map matches back to the original SQL.
+ * Find the matching `)` for an opening `(` in already-masked SQL
+ * (where comments and quoted tokens have been replaced with spaces).
  */
-function maskSqlCommentsPreservingPositions(sql: string, rules: SqlLexRules = DEFAULT_SQL_LEX_RULES): string {
-    const masked = sql.split('');
-    let index = 0;
-
-    const maskRange = (start: number, end: number): void => {
-        for (let position = start; position < end; position++) {
-            if (masked[position] !== '\n' && masked[position] !== '\r') {
-                masked[position] = ' ';
-            }
-        }
-    };
-
-    while (index < sql.length) {
-        const char = sql[index];
-
-        const dollarQuotedEnd = skipDollarQuotedSqlToken(sql, index);
-        if (dollarQuotedEnd !== null) {
-            const tokenStart = index;
-            index = dollarQuotedEnd;
-            maskRange(tokenStart, index);
-            continue;
-        }
-
-        if (char === "'" || char === '"' || char === '`' || char === '[') {
-            const tokenStart = index;
-            index = skipQuotedSqlToken(sql, index, rules);
-            maskRange(tokenStart, index);
-            continue;
-        }
-
-        if (char === '-' && sql[index + 1] === '-') {
-            const commentStart = index;
-            while (index < sql.length && sql[index] !== '\n' && sql[index] !== '\r') {
-                index++;
-            }
-            maskRange(commentStart, index);
-            continue;
-        }
-
-        if (char === '/' && sql[index + 1] === '*') {
-            const commentStart = index;
-            let depth = 1;
-            index += 2;
-
-            while (index < sql.length && depth > 0) {
-                if (sql[index] === '/' && sql[index + 1] === '*') {
-                    depth++;
-                    index += 2;
-                } else if (sql[index] === '*' && sql[index + 1] === '/') {
-                    depth--;
-                    index += 2;
-                } else {
-                    index++;
-                }
-            }
-
-            maskRange(commentStart, index);
-            continue;
-        }
-
-        // Preserve SQL Server temp-table identifiers such as #staging and ##global_staging.
-        const isTempTableIdentifier = char === '#' && (
-            /[a-zA-Z0-9_]/.test(sql[index + 1] || '') ||
-            (sql[index + 1] === '#' && /[a-zA-Z0-9_]/.test(sql[index + 2] || ''))
-        );
-        // In PostgreSQL `#` is XOR; masking it as a comment hid the rest of
-        // the line, including later CTE declarations and the `;`.
-        if (char === '#' && rules.hashComments && !isTempTableIdentifier && sql[index + 1] !== '>') {
-            const commentStart = index;
-            while (index < sql.length && sql[index] !== '\n' && sql[index] !== '\r') {
-                index++;
-            }
-            maskRange(commentStart, index);
-            continue;
-        }
-
-        index++;
-    }
-
-    return masked.join('');
-}
-
-function findMatchingSqlParenthesis(sql: string, openingIndex: number): number {
+function findMatchingSqlParenthesis(maskedSql: string, openingIndex: number): number {
     let depth = 0;
 
-    for (let index = openingIndex; index < sql.length; index++) {
-        const char = sql[index];
-        const dollarQuotedEnd = skipDollarQuotedSqlToken(sql, index);
-        if (dollarQuotedEnd !== null) {
-            index = dollarQuotedEnd - 1;
-            continue;
-        }
-        if (char === "'" || char === '"' || char === '`' || char === '[') {
-            index = skipQuotedSqlToken(sql, index) - 1;
-            continue;
-        }
+    for (let index = openingIndex; index < maskedSql.length; index++) {
+        const char = maskedSql[index];
         if (char === '(') {
             depth++;
         } else if (char === ')') {
@@ -207,7 +73,7 @@ function findMatchingSqlParenthesis(sql: string, openingIndex: number): number {
 
 function findCteDeclarations(
     sql: string,
-    maskedSql = maskSqlCommentsPreservingPositions(sql)
+    maskedSql = maskSqlCommentsPreservingPositions(sql, DEFAULT_LINEAGE_LEXING_OPTIONS)
 ): Array<{ name: string; index: number }> {
     const declarations: Array<{ name: string; index: number }> = [];
     const withPattern = /\bWITH\b/gi;
@@ -279,11 +145,11 @@ export class LineageBuilder implements LineageGraph {
     private queryCteScopes = new WeakMap<IndexedQueryAnalysis, Map<string, string>>();
     private queryProjections = new WeakMap<IndexedQueryAnalysis, Map<string | number, Transformation | null>>();
     private options: LineageBuilderOptions;
-    private readonly sqlLexRules: SqlLexRules;
+    private readonly lexingOptions: StripSqlCommentsOptions;
 
     constructor(options: LineageBuilderOptions = { includeExternal: true, includeColumns: true }) {
         this.options = options;
-        this.sqlLexRules = getSqlLexRules(options.dialect);
+        this.lexingOptions = getLineageLexingOptions(options.dialect);
     }
 
     async buildFromIndexAsync(index: WorkspaceIndex): Promise<LineageGraph> {
@@ -470,7 +336,7 @@ export class LineageBuilder implements LineageGraph {
     /**
      * Add table/view definition as node
      */
-    addDefinitionNode(def: SchemaDefinition): LineageNode {
+    private addDefinitionNode(def: SchemaDefinition): LineageNode {
         const tableKey = getDefinitionKey(def);
         const nodeId = this.getTableNodeId(def.type, tableKey);
         const fullName = getDisplayName(def.name, def.schema, def.catalog);
@@ -508,7 +374,7 @@ export class LineageBuilder implements LineageGraph {
     /**
      * Add column nodes for a table
      */
-    addColumnNodes(tableKey: string, columns: ColumnInfo[], nodeType: 'table' | 'view'): void {
+    private addColumnNodes(tableKey: string, columns: ColumnInfo[], nodeType: 'table' | 'view'): void {
         const tableNodeId = this.getTableNodeId(nodeType, tableKey);
         const tableNode = this.nodes.get(tableNodeId);
         if (!tableNode) {
@@ -906,7 +772,7 @@ export class LineageBuilder implements LineageGraph {
 
         // 7. Fallback: Check for SELECT INTO or INSERT patterns in SQL
         if (query.sql) {
-            const sql = maskSqlCommentsPreservingPositions(query.sql, this.sqlLexRules);
+            const sql = maskSqlCommentsPreservingPositions(query.sql, this.lexingOptions);
             const identitySource = analysis.definitions.find(def => def.identifierCaseFolding)
                 || analysis.references.find(ref => ref.identifierCaseFolding);
             const identifierSemantics = {
@@ -1200,7 +1066,7 @@ export class LineageBuilder implements LineageGraph {
         filePath: string,
         cteNames: Map<string, { name: string; filePath: string; lineNumber: number }>
     ): void {
-        const maskedSql = maskSqlCommentsPreservingPositions(sql, this.sqlLexRules);
+        const maskedSql = maskSqlCommentsPreservingPositions(sql, this.lexingOptions);
         const declarations = findCteDeclarations(sql, maskedSql);
         const lineStarts = buildSegmentStarts(sql, '\n');
         // Worker results normally provide CTEs. Legacy/fallback entries only
@@ -1216,7 +1082,7 @@ export class LineageBuilder implements LineageGraph {
         sql: string,
         filePath: string,
         cteNames: Map<string, { name: string; filePath: string; lineNumber: number }>,
-        declarations = findCteDeclarations(sql, maskSqlCommentsPreservingPositions(sql, this.sqlLexRules)),
+        declarations = findCteDeclarations(sql, maskSqlCommentsPreservingPositions(sql, this.lexingOptions)),
         lineStarts = buildSegmentStarts(sql, '\n')
     ): void {
         for (const declaration of declarations) {

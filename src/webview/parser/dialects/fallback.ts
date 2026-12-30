@@ -148,7 +148,7 @@ function collectDeclaredVariables(sql: string): Set<string> {
 const FUNCTION_FROM_KEYWORDS = new Set(['EXTRACT', 'SUBSTRING', 'TRIM', 'POSITION', 'OVERLAY']);
 
 /** Locate FROM tokens used as function delimiters without rescanning prefixes. */
-function findFunctionFromDelimiters(sql: string): Set<number> {
+export function findFunctionFromDelimiters(sql: string): Set<number> {
     const delimiters = new Set<number>();
     const functionScopes: boolean[] = [];
     let previousWord = '';
@@ -372,7 +372,7 @@ export function regexFallbackParse(sql: string, dialect: SqlDialect): ParseResul
 
     for (const [cteName, body] of cteBodies) {
         const bodyRefPattern = new RegExp(`\\b(?:FROM|JOIN)\\s+(${qualifiedIdentifier})`, 'giu');
-        const bodyFunctionFromDelimiters = findFunctionFromDelimiters(maskStringsAndComments(body));
+        const bodyFunctionFromDelimiters = findFunctionFromDelimiters(maskStringsAndComments(body, dialect));
         let bodyRef;
         while ((bodyRef = bodyRefPattern.exec(body)) !== null) {
             if (/^FROM\b/i.test(bodyRef[0]) && bodyFunctionFromDelimiters.has(bodyRef.index)) {
@@ -448,7 +448,7 @@ export function regexFallbackParse(sql: string, dialect: SqlDialect): ParseResul
             const sourceTable = normalizeObjectName(mergeSourceMatch[1]);
 
             // Extract ON condition
-            const onCondition = extractMergeOnCondition(commentStripped);
+            const onCondition = extractMergeOnCondition(commentStripped, dialect);
 
             // Extract UPDATE SET columns
             const updateCols: string[] = [];

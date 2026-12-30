@@ -18,24 +18,27 @@ export {
 export {
     createBatchTabs,
     updateBatchTabs,
+    disposeBatchTabs,
     getScopedAdjacentQueryIndex
 } from './batchTabs';
 
-export { createLegendBar, toggleLegendBar, isLegendBarVisible, getLegendBarHeight } from './legendBar';
+export { createLegendBar, toggleLegendBar, isLegendBarVisible, getLegendBarHeight, disposeLegendBar } from './legendBar';
 
 export {
     createCommandBar,
     hideCommandBar,
     toggleCommandBar,
     isCommandBarVisible,
-    registerCommandBarActions
+    registerCommandBarActions,
+    disposeCommandBar
 } from './commandBar';
 
 export {
     createBreadcrumbBar,
     addBreadcrumbSegment,
     removeBreadcrumbSegment,
-    clearBreadcrumbBar
+    clearBreadcrumbBar,
+    disposeBreadcrumbBar
 } from './breadcrumbBar';
 
 export { showFirstRunOverlay } from './firstRunOverlay';

@@ -57,6 +57,10 @@ describe('workspace cross-view linking', () => {
         expect(lineageHtml).toContain('data-action="cross-view-impact"');
         expect(impactHtml).toContain('data-action="cross-view-lineage"');
         expect(impactHtml).toContain('data-action="cross-view-detail"');
+
+        const exportButtons = impactHtml.match(/<button[^>]*data-action="export-impact-report"[^>]*>/g) ?? [];
+        expect(exportButtons.map(button => /data-format="(\w+)"/.exec(button)?.[1])).toEqual(['markdown', 'json']);
+        exportButtons.forEach(button => expect(button).toContain('class="cross-link-btn"'));
     });
 
     it('adds accessible labels to table explorer interactive actions', () => {

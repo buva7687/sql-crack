@@ -89,6 +89,7 @@ import {
     setErrorBadgeClickHandler,
     createBatchTabs,
     updateBatchTabs,
+    disposeBatchTabs,
     getScopedAdjacentQueryIndex,
     showFirstRunOverlay,
     showCompareView,
@@ -1131,9 +1132,6 @@ function setupVSCodeMessageListener(): void {
                 case 'cursorPosition':
                     void handleCursorPosition(message.line);
                     break;
-                case 'switchToQuery':
-                    handleSwitchToQuery(message.queryIndex);
-                    break;
                 case 'runtimeConfig':
                     applyRuntimeConfigUpdate(message.config);
                     break;
@@ -1261,16 +1259,6 @@ async function handleCursorPosition(line: number): Promise<void> {
     }
 
     highlightNodeAtLine(line);
-}
-
-function handleSwitchToQuery(queryIndex: number): void {
-    if (!batchResult || queryIndex < 0 || queryIndex >= batchResult.queries.length) {
-        return;
-    }
-
-    if (currentQueryIndex !== queryIndex) {
-        void switchToQueryIndex(queryIndex);
-    }
 }
 
 function markAsStale(refreshPending = true): void {
@@ -1432,6 +1420,7 @@ function init(): void {
         persistUiStateNow();
         toolbarCleanup?.();
         toolbarCleanup = null;
+        disposeBatchTabs();
         terminateWorker();
         cleanupRenderer();
     });

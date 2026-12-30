@@ -37,15 +37,18 @@ import {
     toggleLegendBar,
     isLegendBarVisible,
     getLegendBarHeight,
+    disposeLegendBar,
     createCommandBar,
     hideCommandBar,
     toggleCommandBar,
     isCommandBarVisible,
     registerCommandBarActions,
+    disposeCommandBar,
     createBreadcrumbBar,
     addBreadcrumbSegment,
     removeBreadcrumbSegment,
     clearBreadcrumbBar,
+    disposeBreadcrumbBar,
 } from './ui';
 import {
     hideContextMenu as hideContextMenuUi,
@@ -1373,6 +1376,9 @@ export function cleanupRenderer(): void {
     nodeFocusLiveRegion = null;
     panelResizerCleanup.forEach(cleanup => cleanup());
     panelResizerCleanup = [];
+    disposeLegendBar();
+    disposeCommandBar();
+    disposeBreadcrumbBar();
     renderedNodeElementsById.clear();
     renderedNodeRectsById.clear();
     renderedEdgeElementsById.clear();

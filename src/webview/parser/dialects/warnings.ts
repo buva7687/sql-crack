@@ -1,7 +1,8 @@
 import type { SqlDialect } from '../../types';
 import type { ParserContext } from '../context';
+import { getDialectLexingOptions, stripSqlComments } from '../../../shared';
 import { detectDialectSyntaxPatterns } from './detection';
-import { maskStringsAndComments, stripSqlComments } from './preprocessing';
+import { maskStringsAndComments } from './preprocessing';
 
 function getSwitchDialectAction(dialect: SqlDialect): { label: string; command: string } {
     return {
@@ -15,8 +16,8 @@ function getSwitchDialectAction(dialect: SqlDialect): { label: string; command: 
  * This helps users identify when they're using syntax that's specific to a certain dialect.
  */
 export function detectDialectSpecificSyntax(context: ParserContext, sql: string, currentDialect: SqlDialect): void {
-    const strippedSql = stripSqlComments(sql);
-    const maskedSql = maskStringsAndComments(strippedSql);
+    const strippedSql = stripSqlComments(sql, getDialectLexingOptions(currentDialect));
+    const maskedSql = maskStringsAndComments(strippedSql, currentDialect);
     const syntax = detectDialectSyntaxPatterns(strippedSql);
 
     // These constructs are shared by several engines, so warn only for

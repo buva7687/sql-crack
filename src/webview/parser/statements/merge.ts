@@ -1,7 +1,7 @@
 import type { FlowEdge, FlowNode, ParseResult, QueryStats, SqlDialect } from '../../types';
 import { regexFallbackParse } from '../dialects/fallback';
 import { findMatchingParen, maskStringsAndComments } from '../dialects/preprocessing';
-import { blankPostgresOnly, dialectSupportsBackslashEscapes, dialectSupportsHashComments, maskSqlCommentsPreservingPositions } from '../../../shared';
+import { blankPostgresOnly, getDialectLexingOptions, maskSqlCommentsPreservingPositions } from '../../../shared';
 import { findMergeStart } from '../../../shared/mergeSyntax';
 
 const MERGE_COMPATIBILITY_DIALECTS: SqlDialect[] = ['TransactSQL', 'Oracle', 'Snowflake', 'BigQuery', 'Teradata', 'PostgreSQL', 'Databricks'];
@@ -178,7 +178,7 @@ function ensureTableNode(
     return node;
 }
 
-function buildStats(nodes: FlowNode[], edges: FlowEdge[], sql: string): QueryStats {
+function buildStats(nodes: FlowNode[], edges: FlowEdge[], sql: string, dialect: SqlDialect): QueryStats {
     const tableNames = new Set(
         nodes
             .filter(node => node.type === 'table' || node.type === 'cte')
@@ -186,7 +186,7 @@ function buildStats(nodes: FlowNode[], edges: FlowEdge[], sql: string): QuerySta
     );
     const joins = edges.filter(edge => edge.clauseType === 'join').length;
     const ctes = nodes.filter(node => node.tableCategory === 'cte_reference' || node.type === 'cte').length;
-    const cleaned = maskStringsAndComments(sql);
+    const cleaned = maskStringsAndComments(sql, dialect);
     const subqueries = (cleaned.match(/\(\s*SELECT\b/gi) || []).length;
     const aggregations = (cleaned.match(/\b(COUNT|SUM|AVG|MIN|MAX|GROUP_CONCAT)\b/gi) || []).length;
     const windowFunctions = (cleaned.match(/\bOVER\s*\(/gi) || []).length;
@@ -225,12 +225,11 @@ export function tryParseCompatibleMergeStatement(sql: string, dialect: SqlDialec
 
     if (!/\bMERGE\b/i.test(sql)) { return null; }
     if (dialect === 'PostgreSQL') { sql = blankPostgresOnly(sql); }
-    const lexing = {
-        hashComments: dialectSupportsHashComments(dialect),
-        backslashEscapes: dialectSupportsBackslashEscapes(dialect),
+    const lexing = getDialectLexingOptions(dialect, {
+        bracketIdentifiers: true,
         preserveHashTempIdentifiers: dialect === 'TransactSQL',
         dollarQuotes: dialect === 'PostgreSQL' || dialect === 'Snowflake',
-    };
+    });
     const masked = maskSqlCommentsPreservingPositions(sql, { ...lexing, maskQuotedText: true });
     const mergeStart = findMergeStart(masked);
     if (mergeStart === null) { return null; }
@@ -343,7 +342,7 @@ export function tryParseCompatibleMergeStatement(sql: string, dialect: SqlDialec
         severity: 'low',
     }, ...filteredHints];
 
-    result.stats = buildStats(result.nodes, result.edges, sql);
+    result.stats = buildStats(result.nodes, result.edges, sql, dialect);
     result.tableUsage = new Map(
         result.nodes
             .filter(node => node.type === 'table' || node.type === 'cte')

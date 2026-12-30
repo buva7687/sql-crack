@@ -45,7 +45,7 @@ function parseWorkspaceStatementAst(parser: Parser, sql: string, database: strin
         return prepareSqlAst(astifySql(parser, sql, database), sql, database);
     } catch (originalError) {
         // Match structural tokens only; quoted names, comments and strings may contain AS/UNION.
-        const masked = maskStringsAndComments(sql);
+        const masked = maskStringsAndComments(sql, database);
         // The Snowflake grammar (also used for Databricks) rejects most DELETE
         // statements. Retry with PostgreSQL, as SQL Flow does, but keep the
         // original dialect's identifier semantics.

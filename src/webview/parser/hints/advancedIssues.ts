@@ -1,8 +1,9 @@
 import type { FlowEdge, FlowNode, SqlDialect } from '../../types';
 import type { ParserContext } from '../context';
-import { dialectSupportsBackslashEscapes, dialectSupportsHashComments, escapeRegex, getSqlIdentifierKey, getSqlRelationIdentifiers, maskSqlCommentsPreservingPositions, tokenizeSqlIdentifiers } from '../../../shared';
+import { escapeRegex, getDialectLexingOptions, getSqlIdentifierKey, getSqlRelationIdentifiers, maskSqlCommentsPreservingPositions, stripSqlComments, tokenizeSqlIdentifiers } from '../../../shared';
 import type { SqlIdentifier } from '../../../shared';
-import { maskStringsAndComments, stripSqlComments } from '../dialects/preprocessing';
+import { maskStringsAndComments } from '../dialects/preprocessing';
+import { findFunctionFromDelimiters } from '../dialects/fallback';
 
 /** Extract the bare CTE name from a label like "WITH foo" or "WITH RECURSIVE foo" */
 function extractCteName(label: string): string {
@@ -485,6 +486,8 @@ export function detectAdvancedIssues(context: ParserContext, nodes: FlowNode[], 
     interface SubqueryMatch {
         sql: string;           // The subquery SQL
         normalized: string;    // Normalized signature for comparison
+        structure: string;     // Lowercased SQL with all quoted text blanked
+        fromTable?: string;    // First FROM table, unquoted and lowercased
         location: 'from' | 'where' | 'select' | 'having';
         node?: FlowNode;       // For FROM subqueries that have nodes
         parentNodeId?: string; // For WHERE/SELECT subqueries
@@ -494,8 +497,29 @@ export function detectAdvancedIssues(context: ParserContext, nodes: FlowNode[], 
     // Keep offsets aligned with the original SQL while ensuring SELECT/FROM
     // tokens and parentheses inside comments or literals cannot look like
     // executable subqueries.
-    const maskedSql = maskStringsAndComments(sql);
+    const maskedSql = maskStringsAndComments(sql, context.dialect);
     const sqlLower = maskedSql.toLowerCase();
+    // Same offsets, but quoted identifiers stay readable so that subqueries on
+    // `orders` and `refunds` do not compare as equal.
+    const identifierSql = maskSqlCommentsPreservingPositions(
+        sql,
+        getDialectLexingOptions(context.dialect, { maskStringLiterals: true })
+    );
+    const lexing = getDialectLexingOptions(context.dialect);
+    const namePart = '(?:"[^"]*(?:""[^"]*)*"|`[^`]*(?:``[^`]*)*`|[\\p{L}\\p{M}\\p{N}_$#@-]+'
+        + (lexing.bracketIdentifiers ? '|\\[[^\\]]*\\])' : ')');
+    const tableNamePattern = new RegExp(`\\s*(${namePart}(?:\\s*\\.\\s*${namePart})*)`, 'uy');
+    const functionFroms = findFunctionFromDelimiters(maskedSql);
+    const findFromTable = (start: number, end: number): string | undefined => {
+        for (const from of sqlLower.slice(start, end).matchAll(/\bfrom\b/g)) {
+            // Skip `EXTRACT(year FROM d)` and similar.
+            if (functionFroms.has(start + from.index)) { continue; }
+            tableNamePattern.lastIndex = start + from.index + from[0].length;
+            const name = tableNamePattern.exec(identifierSql)?.[1];
+            if (name) { return name.replace(/\s*\.\s*/g, '.').replace(/["`[\]]/g, '').toLowerCase(); }
+        }
+        return undefined;
+    };
     
     // FROM nodes have generic descriptions (such as "Derived table with 2
     // operations"), which are not comparable SQL. Associate them only after
@@ -505,7 +529,7 @@ export function detectAdvancedIssues(context: ParserContext, nodes: FlowNode[], 
     
     // 2. Extract subqueries from SQL using balanced parentheses matching
     // This handles nested subqueries correctly by tracking parenthesis depth
-    const extractSubquery = (startIndex: number): { sql: string; masked: string; endIndex: number } | null => {
+    const extractSubquery = (startIndex: number): { sql: string; masked: string; identifiers: string; startIndex: number; endIndex: number } | null => {
         if (maskedSql[startIndex] !== '(') {return null;}
         
         let depth = 0;
@@ -520,6 +544,8 @@ export function detectAdvancedIssues(context: ParserContext, nodes: FlowNode[], 
                     return {
                         sql: sql.substring(start, i).trim(),
                         masked: maskedSql.substring(start, i).trim(),
+                        identifiers: identifierSql.substring(start, i).trim(),
+                        startIndex: start,
                         endIndex: i
                     };
                 }
@@ -552,7 +578,7 @@ export function detectAdvancedIssues(context: ParserContext, nodes: FlowNode[], 
             const subquery = extractSubquery(parenPos);
             if (subquery && subquery.masked.toLowerCase().includes('from')) {
                 // Normalize: remove extra whitespace, lowercase, remove table aliases for comparison
-                let normalized = subquery.masked.replace(/\s+/g, ' ').toLowerCase();
+                let normalized = subquery.identifiers.replace(/\s+/g, ' ').toLowerCase();
                 // Remove table aliases (e.g., "orders o" -> "orders"), but not SQL keywords
                 normalized = normalized.replace(/\b(from|join|,)\s+(\w+)\s+(?:as\s+)?(\w+)\b/g, (match, clause, table, alias) => {
                     const sqlKeywords = new Set(['inner', 'outer', 'left', 'right', 'full', 'cross', 'natural', 'join', 'on', 'where', 'group', 'order', 'having', 'limit', 'union', 'intersect', 'except', 'select', 'from', 'set', 'into', 'values']);
@@ -577,6 +603,8 @@ export function detectAdvancedIssues(context: ParserContext, nodes: FlowNode[], 
                 allSubqueries.push({
                     sql: subquery.sql,
                     normalized: normalized,
+                    structure: subquery.masked.toLowerCase(),
+                    fromTable: findFromTable(subquery.startIndex, subquery.endIndex),
                     location: location,
                     node,
                     parentNodeId: node?.parentId
@@ -607,10 +635,10 @@ export function detectAdvancedIssues(context: ParserContext, nodes: FlowNode[], 
     const candidatesBySignature = new Map<string, SubqueryMatch[]>();
 
     for (const subquery of allSubqueries) {
-        const fromTable = subquery.normalized.match(/from\s+(\w+)/)?.[1];
+        const { fromTable, structure } = subquery;
         if (!fromTable) {continue;}
-        const aggregate = subquery.normalized.match(/(avg|count|sum|max|min)\s*\(/)?.[1] || '';
-        const hasWhere = subquery.normalized.includes('where');
+        const aggregate = structure.match(/(avg|count|sum|max|min)\s*\(/)?.[1] || '';
+        const hasWhere = structure.includes('where');
         const signature = `${fromTable}\u0000${aggregate}\u0000${hasWhere ? '1' : '0'}`;
         const group = candidatesBySignature.get(signature) || [];
         group.push(subquery);
@@ -732,7 +760,7 @@ export function detectAdvancedIssues(context: ParserContext, nodes: FlowNode[], 
     const selectNodes = collectSelectNodes(nodes);
     // Every intermediate SELECT checks the same source statement. Normalize
     // it once; large CTE chains otherwise repeat this full scan per CTE.
-    const fullNormalizedSql = stripSqlComments(sql).replace(/\s+/g, ' ').trim();
+    const fullNormalizedSql = stripSqlComments(sql, getDialectLexingOptions(context.dialect)).replace(/\s+/g, ' ').trim();
     let maskedNormalizedSql: string | undefined;
     let maskedDownstreamFullSql: string | undefined;
     let allQueryRelations: ReturnType<typeof getSqlRelationIdentifiers> | undefined;
@@ -757,16 +785,14 @@ export function detectAdvancedIssues(context: ParserContext, nodes: FlowNode[], 
         if (selectNode.depth !== undefined && selectNode.depth > (parentNode.depth ?? 0) + 1) { return; }
 
         const cteName = extractCteName(parentNode.label);
-        maskedNormalizedSql ??= maskStringsAndComments(fullNormalizedSql);
+        maskedNormalizedSql ??= maskStringsAndComments(fullNormalizedSql, context.dialect);
         const cteScope = extractCteBodyScope(fullNormalizedSql, maskedNormalizedSql, cteName, context.dialect);
         if (!cteScope) { return; }
         const normalizedSql = cteScope.bodySql;
-        maskedDownstreamFullSql ??= maskSqlCommentsPreservingPositions(fullNormalizedSql, {
-            maskStringLiterals: true,
-            backslashEscapes: dialectSupportsBackslashEscapes(context.dialect),
-            hashComments: dialectSupportsHashComments(context.dialect),
-            dollarQuotes: context.dialect !== 'MySQL' && context.dialect !== 'MariaDB',
-        });
+        maskedDownstreamFullSql ??= maskSqlCommentsPreservingPositions(
+            fullNormalizedSql,
+            getDialectLexingOptions(context.dialect, { maskStringLiterals: true })
+        );
         const downstreamSql = maskedDownstreamFullSql.slice(cteScope.bodyEnd + 1).trim();
         allQueryRelations ??= getSqlRelationIdentifiers(maskedDownstreamFullSql, context.dialect);
         const downstreamQualifiers = collectCteReferenceQualifiers(allQueryRelations, cteScope.bodyEnd, cteName);

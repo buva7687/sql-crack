@@ -42,34 +42,6 @@ export const WORKSPACE_NODE_COLORS_DARK: Record<string, string> = {
     default: WORKSPACE_ACCENT_COLORS.dark.external,
 } as const;
 
-/**
- * Colorblind-safe workspace palettes keyed by mode.
- * Uses high-contrast variants inspired by Wong/IBM safe palettes.
- */
-export const COLORBLIND_WORKSPACE_NODE_COLORS: Record<Exclude<ColorblindMode, 'off'>, Record<string, string>> = {
-    deuteranopia: {
-        file: '#0072B2',
-        table: '#009E73',
-        view: '#CC79A7',
-        external: '#7F7F7F',
-        default: '#7F7F7F',
-    },
-    protanopia: {
-        file: '#0072B2',
-        table: '#009E73',
-        view: '#CC79A7',
-        external: '#7F7F7F',
-        default: '#7F7F7F',
-    },
-    tritanopia: {
-        file: '#2F6BFF',
-        table: '#00A86B',
-        view: '#C23B75',
-        external: '#6B7280',
-        default: '#6B7280',
-    },
-} as const;
-
 // ============================================================
 // Complexity Colors - For query complexity indicators
 // ============================================================

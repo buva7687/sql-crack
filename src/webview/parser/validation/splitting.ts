@@ -486,7 +486,7 @@ export function splitTransactSqlBatches(sql: string): string[] {
 
 /** Like `splitTransactSqlBatches`, keeping each trimmed batch's start offset in `sql`. */
 export function splitTransactSqlBatchesWithOffsets(sql: string): SqlStatementSpan[] {
-    const masked = maskStringsAndComments(sql);
+    const masked = maskStringsAndComments(sql, 'TransactSQL');
     const separator = /^[ \t]*GO(?:[ \t]+\d+)?[ \t]*(?:\r?\n|$)/gim;
     const batches: SqlStatementSpan[] = [];
     let batchStart = 0;
